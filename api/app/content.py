@@ -149,6 +149,14 @@ class TopicBody(_Open):
     exercise: Exercise | None = None
     checks: list[Question] = Field(min_length=1)
     lab: str | None = None
+    # The Try step's own scene: a hands-on version with switches (See keeps the scenes above).
+    try_scene: Scene | None = None
+
+    @model_validator(mode="after")
+    def _try_has_switches(self) -> "TopicBody":
+        if self.try_scene and not self.try_scene.switches:
+            raise ValueError("try_scene needs at least one switch")
+        return self
 
 
 class LabCheck(_Open):
@@ -296,9 +304,32 @@ def _load_many(paths: list[Path]) -> list[Any]:
 def load_content_tree(root: Path) -> dict[str, Any]:
     tree = _load(root / "path.yaml")
     tree["levels"] = [_load(p) for p in sorted((root / "levels").glob("*.yaml"))]
+    _apply_extras(tree, root)
     tree["labs"] = _load_many(sorted((root / "labs").glob("*.yaml")))
     tree["guides"] = _load_many(sorted((root / "guides").glob("*.yaml")))
     return tree
+
+
+# Parts a topic can get from content/extras/*.yaml without touching its lesson file.
+_EXTRA_PARTS = ("try_scene", "code", "exercise")
+
+
+def _apply_extras(tree: dict[str, Any], root: Path) -> None:
+    """Merge content/extras/*.yaml into the topics: a list of {topic, try_scene?, code?, exercise?}.
+
+    A part already written in the topic's own file wins, so extras only fill gaps."""
+    by_slug = {t["slug"]: t for lv in tree["levels"] for t in lv.get("topics", [])}
+    problems = []
+    for item in _load_many(sorted((root / "extras").glob("*.yaml"))) if (root / "extras").exists() else []:
+        t = by_slug.get(item.get("topic", ""))
+        if not t:
+            problems.append(f"extras: unknown topic {item.get('topic')}")
+            continue
+        for part in _EXTRA_PARTS:
+            if item.get(part) is not None and not t["body"].get(part):
+                t["body"][part] = item[part]
+    if problems:
+        raise ValueError("; ".join(problems))
 
 
 def check_content_tree(tree: dict[str, Any]) -> list[str]:

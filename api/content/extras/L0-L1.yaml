@@ -1,0 +1,350 @@
+# Extra parts for Start here and World 1: Try scenes, Build code, exercises.
+# A part already written in the topic's own lesson file always wins (see app/content.py).
+
+- topic: what-is-an-ai-agent
+  code:
+    file: agent.py
+    source: |
+      # A tiny agent: a "model" that decides, a tool it can call, and memory.
+      def get_weather(city):
+          forecasts = {"Chennai": "rain 80%", "Delhi": "sunny"}
+          return forecasts.get(city, "unknown")
+
+      tools = {"get_weather": get_weather}
+      memory = {}
+
+      def decide(goal, memory):
+          # Stands in for the language model: what should happen next?
+          if "weather" not in memory:
+              return ("call", "get_weather", "Chennai")
+          if "rain" in memory["weather"]:
+              return ("answer", "Yes, take an umbrella: " + memory["weather"])
+          return ("answer", "No umbrella needed.")
+
+      goal = "Should I take an umbrella in Chennai today?"
+      for step in range(3):
+          action = decide(goal, memory)
+          if action[0] == "call":
+              result = tools[action[1]](action[2])
+              memory["weather"] = result
+              print("Tool returned:", result)
+          else:
+              print("Answer:", action[1])
+              break
+    notes:
+      2: ["A tool: a normal function the agent is allowed to use.", "Tool implementation; real ones call APIs."]
+      6: ["The list of tools the agent can pick from.", "Tool registry: name → callable."]
+      7: ["Memory: what the agent has learned so far.", "Working memory for this task."]
+      9: ["decide() plays the role of the model.", "Stub for the LLM's next-action policy."]
+      11: ["No weather yet? Then call the weather tool.", "Emit a tool call with its argument."]
+      17: ["The goal you gave the agent.", "User task."]
+      18: ["The loop: decide, act, repeat. At most 3 rounds.", "Bounded agent loop (step limit)."]
+      21: ["Call the tool the model asked for.", "Dispatch through the registry."]
+      22: ["Remember the result for the next round.", "Write the observation to memory."]
+      25: ["Once it knows enough, it answers and stops.", "Terminal action ends the loop."]
+  exercise:
+    prompt: 'Write agent(goal, tools). If the "get_weather" tool is there, call it with "Chennai" and return "Forecast: " plus the result. If the tool is missing, return "I can''t check the weather." instead of guessing.'
+    starter: |
+      def agent(goal, tools):
+          result = tools["get_weather"]("Chennai")
+          return "Forecast: " + result
+    tests: |
+      def fake_weather(city):
+          return "rain 80%"
+      assert agent("Umbrella?", {"get_weather": fake_weather}) == "Forecast: rain 80%", "With the tool, return the forecast."
+      assert agent("Umbrella?", {}) == "I can't check the weather.", "Without the tool, say you can't check instead of crashing."
+    solution: |
+      def agent(goal, tools):
+          if "get_weather" not in tools:
+              return "I can't check the weather."
+          result = tools["get_weather"]("Chennai")
+          return "Forecast: " + result
+
+- topic: intro-to-llms
+  try_scene:
+    engine: flow
+    title: Where do its answers come from?
+    track: [You ask, It learned, It answers]
+    actors:
+      - {id: you, label: You, icon: person, x: 12, y: 50}
+      - {id: llm, label: Model, icon: brain, x: 46, y: 50}
+      - {id: data, label: Training text, icon: doc, x: 82, y: 24}
+      - {id: out, label: Answer, icon: chat, x: 82, y: 76}
+    switches:
+      - {id: data, label: Training text, label_on: "ON · it learned from billions of sentences", label_off: "OFF · it never read anything", track: 1, actor: data}
+    steps:
+      - {at: 0, from: you, to: llm, packet: "The capital of France is…", tone: ask, caption: "You give the model the start of a sentence."}
+      - {at: 1, when: data, from: data, to: llm, packet: "patterns from books", tone: good, notes: {llm: "France → Paris"}, caption: "It has read so much text that 'capital of France' is usually followed by 'Paris'."}
+      - {at: 1, when: "!data", active: [llm], tone: bad, notes: {llm: "no patterns"}, caption: "With no training text, it has no patterns to use. Every word looks equally likely."}
+      - {at: 2, when: data, from: llm, to: out, packet: "Paris", tone: good, notes: {out: "Paris"}, caption: "It predicts the most likely next word: Paris. Predicting text is all it does."}
+      - {at: 2, when: "!data", from: llm, to: out, packet: "banana?", tone: bad, notes: {out: "random word"}, caption: "Without learning, the prediction is random. The skill comes from the text it read."}
+  exercise:
+    prompt: 'Write learn(text) so the toy model learns from a sentence. It returns a dictionary where each word maps to the list of words that came right after it.'
+    starter: |
+      def learn(text):
+          seen = {}
+          return seen
+    tests: |
+      seen = learn("good morning good night good morning")
+      assert seen["good"] == ["morning", "night", "morning"], "good is followed by morning, night, morning."
+      assert seen["morning"] == ["good"], "morning is followed by good once."
+      assert "night" in seen and seen["night"] == ["good"], "night is followed by good."
+    solution: |
+      def learn(text):
+          seen = {}
+          words = text.split()
+          for a, b in zip(words, words[1:]):
+              seen.setdefault(a, []).append(b)
+          return seen
+
+- topic: how-llms-work
+  try_scene:
+    engine: flow
+    title: What do the layers add?
+    track: [Text, Tokens, Layers, Guess]
+    actors:
+      - {id: text, label: Text, icon: doc, x: 10, y: 50}
+      - {id: tok, label: Tokenizer, icon: grid, x: 36, y: 50}
+      - {id: layers, label: Layers, icon: layers, x: 62, y: 50}
+      - {id: out, label: Next word, icon: chat, x: 88, y: 50}
+    switches:
+      - {id: layers, label: Layers, label_on: "ON · words see each other", label_off: "OFF · each word alone", track: 2, actor: layers}
+    steps:
+      - {at: 0, active: [text], notes: {text: "sat by the river bank"}, caption: "Start with some text: 'sat by the river bank'."}
+      - {at: 1, from: text, to: tok, packet: "sat|by|the|river|bank", tone: ask, caption: "The tokenizer cuts it into tokens and gives each one a number."}
+      - {at: 2, when: layers, from: tok, to: layers, packet: "bank + river", tone: good, notes: {layers: "bank = water's edge"}, caption: "The layers let every token look at the others. 'river' tells 'bank' which meaning it has."}
+      - {at: 2, when: "!layers", active: [tok], tone: bad, notes: {layers: "switched off"}, caption: "Without layers, 'bank' is read alone. It could mean money or a river."}
+      - {at: 3, when: layers, from: layers, to: out, packet: "water", tone: good, caption: "Its guess for the next word fits the river meaning: 'water'."}
+      - {at: 3, when: "!layers", from: tok, to: out, packet: "loan?", tone: bad, caption: "Without context it guesses the money meaning: 'loan'. Layers are where meaning comes from."}
+  code:
+    file: pipeline.py
+    source: |
+      # Text -> tokens -> numbers -> mixing -> a guess for the next word.
+      vocab = {"<unk>": 0, "river": 1, "bank": 2, "money": 3, "water": 4, "loan": 5}
+      vectors = {1: [1.0, 0.0], 2: [0.5, 0.5], 3: [0.0, 1.0], 4: [0.9, 0.1], 5: [0.1, 0.9]}
+
+      def to_ids(text):
+          return [vocab.get(w, 0) for w in text.split()]
+
+      def mix(ids):
+          # Average the vectors: a very small stand-in for what layers do.
+          known = [vectors[i] for i in ids if i in vectors]
+          return [sum(v[k] for v in known) / len(known) for k in range(2)]
+
+      def guess(context):
+          scores = {}
+          for word in ("water", "loan"):
+              v = vectors[vocab[word]]
+              scores[word] = round(context[0] * v[0] + context[1] * v[1], 2)
+          return max(scores, key=scores.get), scores
+
+      ids = to_ids("river bank")
+      print("ids:", ids)
+      context = mix(ids)
+      print("context:", context)
+      print("guess:", guess(context))
+      print("bank alone:", guess(mix(to_ids("money bank"))))
+    notes:
+      2: ["Every known word has an ID number.", "Vocabulary: token string → integer id."]
+      3: ["Each ID has a short list of numbers (a vector).", "Embedding table (2 dimensions here, thousands in real models)."]
+      5: ["Turn words into ID numbers. Unknown words become 0.", "Tokenize + lookup, with an <unk> fallback."]
+      8: ["Mix the words together so each one is seen in context.", "Toy replacement for attention layers: mean pooling."]
+      13: ["Score each possible next word against the context.", "Dot product between context and candidate embeddings."]
+      18: ["Pick the highest score.", "Greedy argmax over candidates."]
+      20: ["'river bank' becomes IDs.", "Encoding the prompt."]
+      25: ["With 'money' instead of 'river', the guess changes.", "Same token 'bank', different context, different output."]
+  exercise:
+    prompt: 'Write to_ids(tokens, vocab). Return the ID of each token, and use vocab["<unk>"] for tokens that aren''t in the vocabulary.'
+    starter: |
+      def to_ids(tokens, vocab):
+          return [vocab[t] for t in tokens]
+    tests: |
+      vocab = {"<unk>": 0, "the": 1, "cat": 2, "sat": 3}
+      assert to_ids(["the", "cat", "sat"], vocab) == [1, 2, 3], "Known tokens map to their IDs."
+      assert to_ids(["the", "dog"], vocab) == [1, 0], "Unknown tokens map to the <unk> ID."
+      assert to_ids([], vocab) == [], "No tokens, no IDs."
+    solution: |
+      def to_ids(tokens, vocab):
+          return [vocab.get(t, vocab["<unk>"]) for t in tokens]
+
+- topic: tokens-and-tokenization
+  try_scene:
+    engine: flow
+    title: Why split words into pieces?
+    track: [Text, Tokenizer, IDs, Model]
+    actors:
+      - {id: text, label: Text, icon: doc, x: 10, y: 50}
+      - {id: tok, label: Tokenizer, icon: grid, x: 37, y: 50}
+      - {id: ids, label: Token IDs, icon: list, x: 64, y: 50}
+      - {id: llm, label: Model, icon: brain, x: 90, y: 50}
+    switches:
+      - {id: pieces, label: Word pieces, label_on: "ON · rare words split into known pieces", label_off: "OFF · one token per whole word", track: 1, actor: tok}
+    steps:
+      - {at: 0, active: [text], notes: {text: "I love tokenisation"}, caption: "The text has a rare, long word: 'tokenisation'."}
+      - {at: 1, when: pieces, from: text, to: tok, packet: "I|love|token|isation", tone: good, notes: {tok: "4 tokens"}, caption: "With word pieces, the rare word splits into pieces the tokenizer already knows."}
+      - {at: 1, when: "!pieces", from: text, to: tok, packet: "I|love|tokenisation", tone: bad, notes: {tok: "whole words only"}, caption: "Whole words only: 'tokenisation' must be in the vocabulary as one token, and it isn't."}
+      - {at: 2, when: pieces, from: tok, to: ids, packet: "40|1842|3963|9150", tone: good, caption: "Every piece has an ID, so nothing is lost."}
+      - {at: 2, when: "!pieces", from: tok, to: ids, packet: "40|1842|<unk>", tone: bad, caption: "The unknown word becomes <unk>: the model can't see what it was."}
+      - {at: 3, when: pieces, from: ids, to: llm, packet: "full meaning", tone: good, caption: "The model reads every piece. That's why real tokenizers use pieces, not whole words."}
+      - {at: 3, when: "!pieces", from: ids, to: llm, packet: "I love ???", tone: bad, caption: "The model gets 'I love ???'. Pieces let a small vocabulary cover any word."}
+
+- topic: next-token-prediction
+  exercise:
+    prompt: 'Write generate(start, table, steps). Starting from the word start, repeatedly append the most likely next word from table (a dict of word → {next word: probability}), at most steps times. Stop early if a word has no entry in table.'
+    starter: |
+      def generate(start, table, steps):
+          return [start]
+    tests: |
+      table = {"the": {"cat": 0.7, "dog": 0.3}, "cat": {"sat": 0.9, "ran": 0.1}, "sat": {"down": 1.0}}
+      assert generate("the", table, 3) == ["the", "cat", "sat", "down"], "Pick the most likely word each time."
+      assert generate("the", table, 1) == ["the", "cat"], "Stop after the given number of steps."
+      assert generate("the", table, 10) == ["the", "cat", "sat", "down"], "Stop when there's no next word."
+    solution: |
+      def generate(start, table, steps):
+          words = [start]
+          for _ in range(steps):
+              options = table.get(words[-1])
+              if not options:
+                  break
+              words.append(max(options, key=options.get))
+          return words
+
+- topic: inference-parameters
+  try_scene:
+    engine: flow
+    title: What do temperature and max tokens change?
+    track: [Scores, Temperature, Pick, Output]
+    actors:
+      - {id: llm, label: Model, icon: brain, x: 10, y: 50}
+      - {id: temp, label: Temperature, icon: gauge, x: 38, y: 50}
+      - {id: pick, label: Sampler, icon: spark, x: 64, y: 50}
+      - {id: out, label: Output, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: low, label: Low temperature, label_on: "ON · 0.2, focused and repeatable", label_off: "OFF · 1.5, wild and random", track: 1, actor: temp}
+      - {id: cap, label: Max tokens, label_on: "ON · stop at 6 tokens", label_off: "OFF · no limit", track: 3}
+    steps:
+      - {at: 0, active: [llm], notes: {llm: "mat 6.0 · floor 3.2 · moon 1.0"}, caption: "The model scores every next word for 'the cat sat on the…'."}
+      - {at: 1, when: low, from: llm, to: temp, packet: "mat 98%", tone: good, notes: {temp: "sharpened"}, caption: "Low temperature sharpens the scores: 'mat' gets almost all the probability."}
+      - {at: 1, when: "!low", from: llm, to: temp, packet: "mat 55% · moon 15%", tone: bad, notes: {temp: "flattened"}, caption: "High temperature flattens them: unlikely words like 'moon' get a real chance."}
+      - {at: 2, when: low, from: temp, to: pick, packet: "mat", tone: good, caption: "The sampler picks 'mat' nearly every time. Good for facts and code."}
+      - {at: 2, when: "!low", from: temp, to: pick, packet: "moon", tone: bad, caption: "This time it picked 'moon'. Fun for stories, bad for facts."}
+      - {at: 3, when: cap, from: pick, to: out, packet: "the cat sat on the mat", tone: good, notes: {out: "stopped at 6"}, caption: "Max tokens stops the reply at 6 tokens, which keeps cost and length under control."}
+      - {at: 3, when: "!cap", from: pick, to: out, packet: "…and then it kept going and going", tone: bad, notes: {out: "runs on"}, caption: "With no limit, it keeps writing until it decides to stop. That costs time and money."}
+
+- topic: embeddings-fundamentals
+  try_scene:
+    engine: flow
+    title: Why search by meaning?
+    track: [Query, Encode, Compare, Result]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: emb, label: Embedder, icon: spark, x: 38, y: 50}
+      - {id: db, label: Notes, icon: db, x: 64, y: 50}
+      - {id: out, label: Result, icon: doc, x: 90, y: 50}
+    switches:
+      - {id: emb, label: Embeddings, label_on: "ON · compare meanings", label_off: "OFF · match exact words only", track: 1, actor: emb}
+    steps:
+      - {at: 0, active: [q], notes: {q: "puppy training"}, caption: "You search your notes for 'puppy training'. The note you want says 'teaching a young dog'."}
+      - {at: 1, when: emb, from: q, to: emb, packet: "[0.8, 0.1, 0.6]", tone: good, caption: "The embedder turns the query into numbers that capture its meaning."}
+      - {at: 1, when: "!emb", from: q, to: db, packet: "puppy AND training", tone: bad, caption: "Without embeddings, the search looks for those exact words."}
+      - {at: 2, when: emb, from: emb, to: db, packet: "closest meaning", tone: good, notes: {db: "dog note: 0.91"}, caption: "'young dog' sits close to 'puppy' in meaning space, so that note scores highest."}
+      - {at: 2, when: "!emb", active: [db], tone: bad, notes: {db: "no word matches"}, caption: "The note never says 'puppy', so keyword search finds nothing."}
+      - {at: 3, when: emb, from: db, to: out, packet: "Teaching a young dog", tone: good, caption: "You get the right note, even with different words. That's what embeddings are for."}
+      - {at: 3, when: "!emb", from: db, to: out, packet: "0 results", tone: bad, caption: "Zero results, although the answer was there. Meaning matters more than exact words."}
+  code:
+    file: nearest.py
+    source: |
+      import math
+
+      # Tiny made-up embeddings: [animal, food, sport]
+      notes = {
+          "Teaching a young dog": [0.9, 0.1, 0.1],
+          "Best biryani in town": [0.1, 0.9, 0.0],
+          "Cricket match tonight": [0.0, 0.1, 0.9],
+      }
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          size = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+          return dot / size
+
+      query = [0.8, 0.0, 0.2]  # "puppy training"
+      for text, vec in notes.items():
+          print(round(cosine(query, vec), 2), text)
+
+      best = max(notes, key=lambda t: cosine(query, notes[t]))
+      print("Best match:", best)
+    notes:
+      3: ["Each note is a short list of numbers. Here the 3 numbers mean animal, food and sport.", "Toy 3-dimensional embeddings; real ones have hundreds of dimensions."]
+      10: ["cosine() measures how similar two lists of numbers are.", "Cosine similarity: dot product over the product of norms."]
+      15: ["The query 'puppy training' as numbers: mostly animal.", "Query embedding."]
+      16: ["Score every note against the query.", "Brute-force similarity over all records."]
+      19: ["The highest score wins.", "Top-1 retrieval."]
+  exercise:
+    prompt: 'Write top_k(query, notes, k) that returns the k note texts most similar to query, best first. A cosine(a, b) function is already provided.'
+    starter: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      def top_k(query, notes, k):
+          return list(notes)[:k]
+    tests: |
+      notes = {"cricket": [0.0, 0.1, 0.9], "biryani": [0.1, 0.9, 0.0], "dog": [0.9, 0.1, 0.1]}
+      assert top_k([0.8, 0.0, 0.2], notes, 1) == ["dog"], "The animal note is closest to the query."
+      assert top_k([0.8, 0.0, 0.2], notes, 2) == ["dog", "cricket"], "Return k notes, best first."
+    solution: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      def top_k(query, notes, k):
+          ranked = sorted(notes, key=lambda t: cosine(query, notes[t]), reverse=True)
+          return ranked[:k]
+
+- topic: model-selection
+  try_scene:
+    engine: flow
+    title: Does every task need the biggest model?
+    track: [Task, Router, Model, Bill]
+    actors:
+      - {id: task, label: Tasks, icon: list, x: 10, y: 50}
+      - {id: router, label: Router, icon: filter, x: 38, y: 50}
+      - {id: small, label: Small model, icon: bolt, x: 68, y: 24}
+      - {id: big, label: Big model, icon: brain, x: 68, y: 76}
+      - {id: bill, label: Monthly bill, icon: gauge, x: 92, y: 50}
+    switches:
+      - {id: route, label: Routing, label_on: "ON · easy tasks go to the small model", label_off: "OFF · everything goes to the big model", track: 1, actor: router}
+    steps:
+      - {at: 0, active: [task], notes: {task: "90% easy · 10% hard"}, caption: "Most requests are easy (sort an email, pull out a date). A few are hard."}
+      - {at: 1, when: route, from: task, to: router, packet: "easy or hard?", tone: ask, caption: "A router checks each task and sends it to the cheapest model that does it well."}
+      - {at: 1, when: "!route", from: task, to: big, packet: "every request", tone: bad, caption: "No routing: every request, even the easy ones, goes to the big model."}
+      - {at: 2, when: route, from: router, to: small, packet: "90% easy", tone: good, notes: {small: "fast · cheap"}, caption: "Easy tasks go to the small model: fast and cheap, and good enough."}
+      - {at: 2, when: route, from: router, to: big, packet: "10% hard", tone: good, notes: {big: "only hard ones"}, caption: "Only the hard tasks pay for the big model."}
+      - {at: 2, when: "!route", active: [big], tone: bad, notes: {big: "100% of traffic"}, caption: "The big model is slower, so every user waits longer."}
+      - {at: 3, when: route, from: small, to: bill, packet: "≈ ₹9,000 / month", tone: good, caption: "Same quality where it matters, at a fraction of the cost."}
+      - {at: 3, when: "!route", from: big, to: bill, packet: "≈ ₹60,000 / month", tone: bad, caption: "About 6× the bill for the same results on easy tasks. Pick models per task."}
+  exercise:
+    prompt: 'Write pick_model(models, min_quality). models is a list of dicts with "name", "quality" and "price". Return the name of the cheapest model whose quality is at least min_quality, or None if none is good enough.'
+    starter: |
+      def pick_model(models, min_quality):
+          return max(models, key=lambda m: m["quality"])["name"]
+    tests: |
+      models = [
+          {"name": "small", "quality": 70, "price": 1},
+          {"name": "medium", "quality": 82, "price": 4},
+          {"name": "large", "quality": 93, "price": 20},
+      ]
+      assert pick_model(models, 65) == "small", "The small model is good enough and cheapest."
+      assert pick_model(models, 80) == "medium", "Medium is the cheapest that reaches 80."
+      assert pick_model(models, 95) is None, "Return None when no model is good enough."
+    solution: |
+      def pick_model(models, min_quality):
+          good = [m for m in models if m["quality"] >= min_quality]
+          if not good:
+              return None
+          return min(good, key=lambda m: m["price"])["name"]

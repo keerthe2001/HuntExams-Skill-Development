@@ -1,0 +1,319 @@
+- slug: lab-first-agent
+  title: Build your first agent
+  topic: what-is-an-ai-agent
+  body:
+    intro: >-
+      You'll build a tiny agent in plain Python: one tool, a memory, a decide function that
+      plays the model, and a loop that keeps going until it can answer.
+    minutes: 12
+    steps:
+      - id: tool
+        say: "Write a tool: a function that returns the weather for a city."
+        starter: ""
+        show: |
+          def get_weather(city):
+              return {"Chennai": "rain 80%", "Delhi": "sunny"}.get(city, "unknown")
+        check: {expr: "get_weather('Chennai') == 'rain 80%' and get_weather('Paris') == 'unknown'", fail: "get_weather('Chennai') should return 'rain 80%', and unknown cities 'unknown'."}
+        explain: "A tool is just a function. The agent decides when to call it."
+      - id: registry
+        say: "Put the tool in a dictionary so the agent can look it up by name, and start an empty memory: **tools = {\"get_weather\": get_weather}** and **memory = {}**"
+        append: "\n"
+        show: |
+          tools = {"get_weather": get_weather}
+          memory = {}
+        check: {expr: "tools['get_weather'] is get_weather and memory == {}", fail: "tools should map 'get_weather' to the function, and memory should be {}."}
+      - id: decide
+        say: "Write decide(memory). If there's no weather in memory yet, return a tool call. Otherwise return an answer."
+        append: "\n"
+        show: |
+          def decide(memory):
+              if "weather" not in memory:
+                  return ("call", "get_weather", "Chennai")
+              return ("answer", "Forecast: " + memory["weather"])
+        check: {expr: "decide({}) == ('call', 'get_weather', 'Chennai') and decide({'weather': 'sunny'}) == ('answer', 'Forecast: sunny')", fail: "With empty memory decide() should ask for the tool; with weather in memory it should answer."}
+        explain: "This function stands in for the language model: it chooses the next action."
+      - id: loop
+        say: "Now the loop: decide, call the tool if asked, save the result, and stop when there's an answer. Limit it to 3 rounds."
+        append: "\n"
+        show: |
+          for step in range(3):
+              action = decide(memory)
+              if action[0] == "call":
+                  memory["weather"] = tools[action[1]](action[2])
+              else:
+                  print(action[1])
+                  break
+        check: {stdout: "Forecast: rain 80%", fail: "It should print Forecast: rain 80%"}
+        explain: "Round 1 calls the tool, round 2 answers. That decide → act → remember loop is what makes it an agent."
+
+- slug: lab-word-predictor
+  title: Teach a toy model to predict words
+  topic: intro-to-llms
+  body:
+    intro: >-
+      You'll build the world's smallest language model: it reads a sentence, remembers which word
+      followed which, and predicts the next word. Real LLMs do the same thing at a vast scale.
+    minutes: 12
+    steps:
+      - id: text
+        say: "Store some training text and split it into words: **words = \"good morning good night good morning\".split()**"
+        starter: ""
+        show: 'words = "good morning good night good morning".split()'
+        check: {expr: "words == ['good', 'morning', 'good', 'night', 'good', 'morning']", fail: "words should be the 6 words of the sentence."}
+      - id: learn
+        say: "Learn which word follows which. For each pair of neighbours, add the second word to the first word's list."
+        append: "\n"
+        show: |
+          seen = {}
+          for a, b in zip(words, words[1:]):
+              seen.setdefault(a, []).append(b)
+        check: {expr: "seen['good'] == ['morning', 'night', 'morning']", fail: "seen['good'] should be ['morning', 'night', 'morning']."}
+        explain: "zip(words, words[1:]) gives each word with the one after it. This is the 'training'."
+      - id: predict
+        say: "Predict the most common next word: write predict(word)."
+        append: "\n"
+        show: |
+          def predict(word):
+              options = seen.get(word, [])
+              if not options:
+                  return "?"
+              return max(set(options), key=options.count)
+        check: {expr: "predict('good') == 'morning' and predict('hello') == '?'", fail: "predict('good') should be 'morning', and unknown words give '?'."}
+      - id: print
+        say: "Print the prediction for 'good': **print(predict(\"good\"))**"
+        append: "\n"
+        show: 'print(predict("good"))'
+        check: {stdout: "morning", fail: "It should print morning"}
+        explain: "'morning' followed 'good' twice and 'night' once, so 'morning' wins. More text means better patterns."
+
+- slug: lab-llm-pipeline
+  title: Follow text through a model
+  topic: how-llms-work
+  body:
+    intro: >-
+      You'll build the four stages of a language model in miniature: tokens, IDs, vectors and a
+      guess. Each stage is a few lines you can watch in the replay.
+    minutes: 15
+    steps:
+      - id: tokens
+        say: "Split the text into tokens: **tokens = \"river bank\".split()**"
+        starter: ""
+        show: 'tokens = "river bank".split()'
+        check: {expr: "tokens == ['river', 'bank']", fail: "tokens should be ['river', 'bank']."}
+      - id: ids
+        say: "Give each token an ID from a vocabulary."
+        append: "\n"
+        show: |
+          vocab = {"river": 1, "bank": 2, "water": 3, "loan": 4}
+          ids = [vocab[t] for t in tokens]
+        check: {expr: "ids == [1, 2]", fail: "ids should be [1, 2]."}
+        explain: "Models never see letters, only these numbers."
+      - id: vectors
+        say: "Look up a vector for each ID, then average them into one context vector."
+        append: "\n"
+        show: |
+          vectors = {1: [1.0, 0.0], 2: [0.5, 0.5], 3: [0.9, 0.1], 4: [0.1, 0.9]}
+          context = [(vectors[1][k] + vectors[2][k]) / 2 for k in range(2)]
+        check: {expr: "context == [0.75, 0.25]", fail: "context should be [0.75, 0.25]."}
+        explain: "Averaging is a crude version of what the layers do: mix the words so each is read in context."
+      - id: guess
+        say: "Score 'water' and 'loan' against the context and print the winner."
+        append: "\n"
+        show: |
+          scores = {w: context[0] * vectors[vocab[w]][0] + context[1] * vectors[vocab[w]][1] for w in ("water", "loan")}
+          print(max(scores, key=scores.get))
+        check: {stdout: "water", fail: "It should print water"}
+        explain: "'river' pulled the context towards the water meaning, so 'water' scores higher."
+
+- slug: lab-token-counter
+  title: Count tokens and budget a prompt
+  topic: tokens-and-tokenization
+  body:
+    intro: >-
+      You'll write a token counter and use it to check whether a prompt fits a budget, the way
+      apps check prompts before sending them.
+    minutes: 10
+    steps:
+      - id: tok
+        say: "Write tokenize(text): split on spaces, and cut words longer than 6 letters into 4-letter pieces."
+        starter: ""
+        show: |
+          def tokenize(text):
+              tokens = []
+              for word in text.split():
+                  while len(word) > 6:
+                      tokens.append(word[:4])
+                      word = word[4:]
+                  tokens.append(word)
+              return tokens
+        check: {expr: "tokenize('I love tokenisation') == ['I', 'love', 'toke', 'nisa', 'tion']", fail: "tokenize('I love tokenisation') should give I, love, toke, nisa, tion."}
+      - id: count
+        say: "Count the tokens in a prompt: **n = len(tokenize(\"Summarise this extraordinarily long document\"))**"
+        append: "\n"
+        show: 'n = len(tokenize("Summarise this extraordinarily long document"))'
+        check: {expr: "n == 10", fail: "n should be 10."}
+        explain: "Five words, ten tokens. Long or rare words cost more."
+      - id: budget
+        say: "Print whether it fits a budget of 8 tokens: **print(\"fits\" if n <= 8 else \"too long\")**"
+        append: "\n"
+        show: 'print("fits" if n <= 8 else "too long")'
+        check: {stdout: "too long", fail: "It should print too long"}
+        explain: "Apps do exactly this before every call, because limits and prices are in tokens, not words."
+
+- slug: lab-context-window
+  title: Keep a chat inside the window
+  topic: context-windows
+  body:
+    intro: >-
+      You'll write the code that decides what a chatbot keeps when its context window fills up:
+      the rules always stay, and the newest messages fill the rest.
+    minutes: 12
+    steps:
+      - id: chat
+        say: "Store a chat: the first message is the system prompt."
+        starter: ""
+        show: |
+          chat = ["You are a tutor", "My name is Priya", "Explain RAG", "What is my name?"]
+          limit = 10
+        check: {expr: "len(chat) == 4 and limit == 10", fail: "chat should have 4 messages and limit should be 10."}
+      - id: cost
+        say: "Write cost(msg): count words as a stand-in for tokens."
+        append: "\n"
+        show: |
+          def cost(msg):
+              return len(msg.split())
+        check: {expr: "cost('Explain RAG') == 2", fail: "cost('Explain RAG') should be 2."}
+      - id: fit
+        say: "Keep the system prompt, then add messages from newest to oldest while they fit."
+        append: "\n"
+        show: |
+          kept = []
+          used = cost(chat[0])
+          for msg in reversed(chat[1:]):
+              if used + cost(msg) > limit:
+                  break
+              kept.insert(0, msg)
+              used += cost(msg)
+          window = [chat[0]] + kept
+        check: {expr: "window == ['You are a tutor', 'Explain RAG', 'What is my name?']", fail: "window should keep the system prompt and the two newest messages."}
+        explain: "'My name is Priya' didn't fit, so the bot can't answer 'What is my name?'. That's why apps summarise old chat."
+      - id: show
+        say: "Print how many tokens the window uses: **print(used, \"of\", limit)**"
+        append: "\n"
+        show: 'print(used, "of", limit)'
+        check: {stdout: "10 of 10", fail: "It should print 10 of 10"}
+
+- slug: lab-temperature
+  title: Turn the temperature dial
+  topic: inference-parameters
+  body:
+    intro: >-
+      You'll write softmax with a temperature, then see how a low temperature makes the model
+      confident and a high one spreads the chances out.
+    minutes: 12
+    steps:
+      - id: scores
+        say: "Store the model's raw scores for three words."
+        starter: "import math\n"
+        show: |
+          words = ["mat", "floor", "moon"]
+          scores = [6.0, 3.2, 1.0]
+        check: {expr: "scores == [6.0, 3.2, 1.0]", fail: "scores should be [6.0, 3.2, 1.0]."}
+      - id: softmax
+        say: "Write softmax(scores, t): divide by the temperature, exponentiate, and make them add up to 1."
+        append: "\n"
+        show: |
+          def softmax(scores, t):
+              exps = [math.exp(s / t) for s in scores]
+              total = sum(exps)
+              return [round(e / total, 2) for e in exps]
+        check: {expr: "softmax([1.0, 1.0], 1.0) == [0.5, 0.5]", fail: "softmax([1.0, 1.0], 1.0) should be [0.5, 0.5]."}
+      - id: low
+        say: "Try a low temperature: **low = softmax(scores, 0.5)**"
+        append: "\n"
+        show: "low = softmax(scores, 0.5)"
+        check: {expr: "low[0] > 0.99", fail: "At temperature 0.5, 'mat' should get over 99%."}
+        explain: "Low temperature makes the top word win almost every time."
+      - id: high
+        say: "Now a high temperature, and print both: **high = softmax(scores, 2.0)** then **print(low, high)**"
+        append: "\n"
+        show: |
+          high = softmax(scores, 2.0)
+          print(low, high)
+        check: {expr: "high[2] > 0.05 and high[0] < 0.85", fail: "At temperature 2.0, 'moon' should get more than 5%."}
+        explain: "High temperature flattens the chances, so surprising words appear. Use low for facts, higher for ideas."
+
+- slug: lab-meaning-search
+  title: Search by meaning
+  topic: embeddings-fundamentals
+  body:
+    intro: >-
+      You'll store a few notes as vectors, write cosine similarity, and find the note closest in
+      meaning to a query, even when it shares no words with it.
+    minutes: 12
+    steps:
+      - id: notes
+        say: "Store three notes as vectors: [animal, food, sport]."
+        starter: "import math\n"
+        show: |
+          notes = {
+              "Teaching a young dog": [0.9, 0.1, 0.1],
+              "Best biryani in town": [0.1, 0.9, 0.0],
+              "Cricket match tonight": [0.0, 0.1, 0.9],
+          }
+        check: {expr: "len(notes) == 3", fail: "notes should have 3 entries."}
+      - id: cosine
+        say: "Write cosine(a, b)."
+        append: "\n"
+        show: |
+          def cosine(a, b):
+              dot = sum(x * y for x, y in zip(a, b))
+              return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+        check: {expr: "round(cosine([1, 0], [1, 0]), 2) == 1.0 and round(cosine([1, 0], [0, 1]), 2) == 0.0", fail: "Same direction should give 1.0, at right angles 0.0."}
+        explain: "1 means same direction (same meaning), 0 means unrelated."
+      - id: search
+        say: "Search for 'puppy training' as [0.8, 0.0, 0.2] and print the best note."
+        append: "\n"
+        show: |
+          query = [0.8, 0.0, 0.2]
+          best = max(notes, key=lambda t: cosine(query, notes[t]))
+          print(best)
+        check: {stdout: "Teaching a young dog", fail: "It should print Teaching a young dog"}
+        explain: "No shared words, but the closest meaning. That's semantic search."
+
+- slug: lab-model-router
+  title: Route tasks to the right model
+  topic: model-selection
+  body:
+    intro: >-
+      You'll compare models on quality and price, pick the cheapest one that's good enough for
+      each task, and work out how much routing saves.
+    minutes: 12
+    steps:
+      - id: models
+        say: "Store three models with a quality score and a price per 1,000 requests."
+        starter: ""
+        show: |
+          models = [
+              {"name": "small", "quality": 70, "price": 2},
+              {"name": "medium", "quality": 82, "price": 6},
+              {"name": "large", "quality": 93, "price": 30},
+          ]
+        check: {expr: "len(models) == 3", fail: "models should have 3 entries."}
+      - id: pick
+        say: "Write pick(min_quality): the cheapest model that reaches the quality you need."
+        append: "\n"
+        show: |
+          def pick(min_quality):
+              good = [m for m in models if m["quality"] >= min_quality]
+              return min(good, key=lambda m: m["price"])
+        check: {expr: "pick(65)['name'] == 'small' and pick(90)['name'] == 'large'", fail: "pick(65) should be small and pick(90) should be large."}
+      - id: cost
+        say: "9,000 easy tasks need quality 65, 1,000 hard ones need 90. Work out the cost with routing and without."
+        append: "\n"
+        show: |
+          routed = 9 * pick(65)["price"] + 1 * pick(90)["price"]
+          all_large = 10 * pick(90)["price"]
+          print(routed, all_large)
+        check: {stdout: "48 300", fail: "It should print 48 300"}
+        explain: "Routing costs 48 instead of 300: about 6× cheaper with the same quality on every task."

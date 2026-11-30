@@ -337,15 +337,16 @@ export function Player({ home = false }: { home?: boolean }) {
   const plan = useMemo(() => {
     if (!t) return null;
     const b = t.body;
-    const switchScene = b.scenes.findIndex((s) => (s.switches ?? []).length > 0);
+    // Try uses the topic's own Try scene, or else the first See scene that has switches.
+    const tryScene = b.try_scene ?? b.scenes.find((s) => (s.switches ?? []).length > 0);
     // Try is hands-on only (switch parts off and compare). Questions belong in the quiz.
     const tryQ: Question | undefined = undefined;
     const quiz = b.checks;
     const steps: StepKey[] = ["see"];
-    if (switchScene >= 0 || tryQ) steps.push("try");
+    if (tryScene || tryQ) steps.push("try");
     if (b.code || b.exercise) steps.push("build");
     if (quiz.length) steps.push("quiz");
-    return { steps, switchScene, tryQ, quiz };
+    return { steps, tryScene, tryQ, quiz };
   }, [t]);
 
   const raw = search.get("step") as StepKey | null;
@@ -468,7 +469,7 @@ export function Player({ home = false }: { home?: boolean }) {
     ]} />
   );
   const sideNotes = <SideNotes>{notes(false)}</SideNotes>;
-  const notesInSide = step === "see" || (step === "try" && plan.switchScene >= 0);
+  const notesInSide = step === "see" || (step === "try" && Boolean(plan.tryScene));
 
   const stage = (
     <div className="p-stage" data-dir={dir} data-step={step}>
@@ -479,14 +480,14 @@ export function Player({ home = false }: { home?: boolean }) {
         </div>
       )}
       {step === "try" && (
-        <div className={`p-panel ${plan.switchScene >= 0 ? "p-try-scene" : "p-try-q"}`} key="try">
+        <div className={`p-panel ${plan.tryScene ? "p-try-scene" : "p-try-q"}`} key="try">
           <ol className="p-guide" aria-label="How to try it">
             <li><b>1</b>Press Next and watch it work normally</li>
             <li><b>2</b>Switch a part off below the picture</li>
             <li><b>3</b>Press Replay and see what breaks</li>
           </ol>
-          {plan.switchScene >= 0 ? (
-            <ScenePlayer key={`${t.slug}-try`} scene={b.scenes[plan.switchScene]!} renderText={words} onStep={onStep} autoplay={false} variant="stage" fitHeight={!phone} side={sideNotes} switchesLabel="Switch something off and watch what breaks" />
+          {plan.tryScene ? (
+            <ScenePlayer key={`${t.slug}-try`} scene={plan.tryScene} renderText={words} onStep={onStep} autoplay={false} variant="stage" fitHeight={!phone} side={sideNotes} switchesLabel="Switch something off and watch what breaks" />
           ) : plan.tryQ && <QuestionStage topic={t.slug} questions={[plan.tryQ]} passed={t.progress?.passed_ids ?? []} phone={phone} />}
         </div>
       )}

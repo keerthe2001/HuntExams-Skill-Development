@@ -23,6 +23,8 @@ export type TopicBody = {
   code?: { file: string; source: string; notes?: Record<string, [string, string]> };
   exercise?: { prompt: string; starter: string; tests: string; solution: string };
   checks: Question[]; lab?: string;
+  /** The Try step's own hands-on scene (with switches). */
+  try_scene?: Scene;
 };
 
 export type TopicState = { status: "new" | "started" | "watched" | "practised"; checks_total: number;
