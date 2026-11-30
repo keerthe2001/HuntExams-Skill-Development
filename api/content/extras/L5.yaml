@@ -1,0 +1,736 @@
+# Extra parts for World 5: AI Agents & Tool Calling.
+
+- topic: intro-to-agents
+  code:
+    file: chatbot_vs_agent.py
+    source: |
+      def chatbot(question):
+          # Answers once, from what it already knows.
+          return "Probably around 30°C, but I can't check."
+
+      def get_weather(city):
+          return 31
+
+      def agent(goal, max_steps=4):
+          memory = {}
+          for step in range(1, max_steps + 1):
+              if "temp" not in memory:
+                  memory["temp"] = get_weather("Chennai")        # act
+                  print(f"step {step}: called get_weather -> {memory['temp']}")
+                  continue                                        # observe, loop again
+              return f"It's {memory['temp']}°C in Chennai right now."  # goal reached
+          return "Stopped: step limit reached."
+
+      print("chatbot:", chatbot("Temperature in Chennai?"))
+      print("agent:", agent("Temperature in Chennai?"))
+    notes:
+      1: ["A chatbot answers once and can't check anything.", "Single-shot completion."]
+      8: ["An agent works in a loop until the goal is done.", "Agent loop with a step budget."]
+      11: ["It decides it needs data and uses a tool.", "Tool call."]
+      12: ["It remembers the result for the next round.", "Observation stored in state."]
+      15: ["With the fact in hand, it answers.", "Terminal step."]
+      16: ["A step limit makes sure it always stops.", "Bounded execution."]
+  exercise:
+    prompt: 'Write agent(goal, tool, max_steps). Loop up to max_steps times. If memory has no "data" yet, call tool() and store the result under "data" and keep looping; otherwise return "Answer: " plus the data. If the loop ends without an answer, return "Stopped".'
+    starter: |
+      def agent(goal, tool, max_steps):
+          return "Answer: I think so."
+    tests: |
+      calls = []
+      def tool():
+          calls.append(1)
+          return "31°C"
+      assert agent("temp?", tool, 3) == "Answer: 31°C", "Use the tool, then answer."
+      assert len(calls) == 1, "Call the tool only once."
+      assert agent("temp?", tool, 1) == "Stopped", "One step is only enough for the tool call."
+    solution: |
+      def agent(goal, tool, max_steps):
+          memory = {}
+          for _ in range(max_steps):
+              if "data" not in memory:
+                  memory["data"] = tool()
+                  continue
+              return "Answer: " + memory["data"]
+          return "Stopped"
+
+- topic: agent-architecture
+  try_scene:
+    engine: flow
+    title: What do guardrails add?
+    track: [Goal, LLM, Guardrail, Tool]
+    actors:
+      - {id: user, label: User, icon: person, x: 10, y: 50}
+      - {id: llm, label: LLM, icon: brain, x: 36, y: 50}
+      - {id: guard, label: Guardrails, icon: shield, x: 62, y: 50}
+      - {id: tool, label: Tools, icon: wrench, x: 88, y: 50}
+    switches:
+      - {id: guard, label: Guardrails, label_on: "ON · check every action before it runs", label_off: "OFF · run whatever the LLM picks", track: 2, actor: guard}
+    steps:
+      - {at: 0, from: user, to: llm, packet: "Clean up my old files", tone: ask, caption: "A user gives the agent a vague goal."}
+      - {at: 1, active: [llm], tone: bad, notes: {llm: "plan: delete_all('/')"}, caption: "The LLM decides to call delete_all on everything. A bad plan."}
+      - {at: 2, when: guard, from: llm, to: guard, packet: "delete_all('/')", tone: good, notes: {guard: "blocked: too broad"}, caption: "Guardrails check the action against the rules: no deleting outside the user's 'old' folder."}
+      - {at: 2, when: "!guard", from: llm, to: tool, packet: "delete_all('/')", tone: bad, caption: "With no guardrails, the action goes straight to the tool."}
+      - {at: 3, when: guard, from: guard, to: llm, packet: "only /old, and ask first", tone: good, caption: "The agent is told why it was blocked and tries a safer action."}
+      - {at: 3, when: "!guard", active: [tool], tone: bad, notes: {tool: "everything deleted"}, caption: "Everything is gone. The LLM decides; the rest of the architecture keeps it safe."}
+  code:
+    file: architecture.py
+    source: |
+      # The parts of an agent app, each with one job.
+      class Agent:
+          def __init__(self, llm, tools, rules):
+              self.llm = llm            # decides the next action
+              self.tools = tools        # registry: name -> function
+              self.rules = rules        # guardrails: checks before running
+              self.state = {"steps": 0} # what the task knows so far
+              self.memory = []          # what happened, for later
+
+          def step(self, goal):
+              action = self.llm(goal, self.state)
+              for rule in self.rules:
+                  problem = rule(action)
+                  if problem:
+                      return f"blocked: {problem}"
+              result = self.tools[action["tool"]](**action["args"])
+              self.state["steps"] += 1
+              self.memory.append((action["tool"], result))
+              return result
+
+      def no_root(action):
+          return "path too broad" if action["args"].get("path") == "/" else None
+
+      fake_llm = lambda goal, state: {"tool": "delete", "args": {"path": "/"}}
+      agent = Agent(fake_llm, {"delete": lambda path: f"deleted {path}"}, [no_root])
+      print(agent.step("clean up old files"))
+    notes:
+      2: ["One class holds every part of the agent.", "Composition of agent components."]
+      4: ["The LLM: decides what to do next.", "Policy / planner."]
+      5: ["The tools it may use, by name.", "Tool registry."]
+      6: ["Guardrails: rules that can stop an action.", "Pre-execution validators."]
+      7: ["State: the facts of this task.", "Task state."]
+      8: ["Memory: a record of what happened.", "Episodic log."]
+      12: ["Every action is checked before it runs.", "Guardrail enforcement."]
+      16: ["Only checked actions reach a tool.", "Dispatch after validation."]
+      21: ["A rule: never touch the root folder.", "Example policy rule."]
+  exercise:
+    prompt: 'Write check(action, rules). rules is a list of functions; each returns an error string or None. Return "blocked: <error>" for the first rule that returns an error, or "allowed" if none do.'
+    starter: |
+      def check(action, rules):
+          return "allowed"
+    tests: |
+      no_root = lambda a: "path too broad" if a.get("path") == "/" else None
+      no_pay = lambda a: "payments need approval" if a.get("tool") == "pay" else None
+      assert check({"tool": "delete", "path": "/"}, [no_root, no_pay]) == "blocked: path too broad", "First failing rule wins."
+      assert check({"tool": "pay", "path": "/x"}, [no_root, no_pay]) == "blocked: payments need approval", "Check every rule."
+      assert check({"tool": "read", "path": "/x"}, [no_root, no_pay]) == "allowed", "No errors means allowed."
+    solution: |
+      def check(action, rules):
+          for rule in rules:
+              problem = rule(action)
+              if problem:
+                  return f"blocked: {problem}"
+          return "allowed"
+
+- topic: agent-execution-loop
+  try_scene:
+    engine: flow
+    title: Why does the loop need a step limit?
+    track: [Decide, Act, Observe, Stop]
+    actors:
+      - {id: llm, label: Decide, icon: brain, x: 12, y: 50}
+      - {id: tool, label: Act, icon: wrench, x: 44, y: 24}
+      - {id: obs, label: Observe, icon: eye, x: 44, y: 76}
+      - {id: stop, label: Stop, icon: check, x: 86, y: 50}
+    switches:
+      - {id: limit, label: Step limit, label_on: "ON · stop after 5 steps", label_off: "OFF · loop until it says done", track: 3, actor: stop}
+    steps:
+      - {at: 0, active: [llm], notes: {llm: "goal: book a table"}, caption: "The agent decides its next action."}
+      - {at: 1, from: llm, to: tool, packet: "search_restaurants()", tone: ask, caption: "It calls a tool."}
+      - {at: 2, from: tool, to: obs, packet: "error: API down", tone: bad, notes: {obs: "same error again"}, caption: "The tool fails, and the agent decides to try exactly the same thing again."}
+      - {at: 3, when: limit, from: obs, to: stop, packet: "step 5 of 5", tone: good, notes: {stop: "stopped · explains why"}, caption: "The step limit ends the loop and the agent reports: 'The booking service is down.'"}
+      - {at: 3, when: "!limit", from: obs, to: llm, packet: "try again… and again", tone: bad, notes: {llm: "call 2,000 and counting"}, caption: "No limit: it retries forever, burning tokens and money. Every loop needs a way out."}
+
+- topic: tool-calling
+  try_scene:
+    engine: flow
+    title: What should a tool result look like?
+    track: [Call, Run, Result, Next step]
+    actors:
+      - {id: llm, label: LLM, icon: brain, x: 10, y: 50}
+      - {id: run, label: Runner, icon: code, x: 38, y: 50}
+      - {id: res, label: Result, icon: doc, x: 64, y: 50}
+      - {id: llm2, label: LLM next step, icon: brain, x: 90, y: 50}
+    switches:
+      - {id: shape, label: Standard result shape, label_on: "ON · {ok, result} or {ok, error}", label_off: "OFF · raw text or a crash", track: 2, actor: res}
+    steps:
+      - {at: 0, from: llm, to: run, packet: "get_weather(city='Pune')", tone: ask, caption: "The LLM asks for a tool call."}
+      - {at: 1, active: [run], tone: bad, notes: {run: "the weather API timed out"}, caption: "The weather API times out."}
+      - {at: 2, when: shape, from: run, to: res, packet: "{ok: false, error: 'timeout, try later'}", tone: good, caption: "The runner always returns the same shape: ok plus either a result or a clear error."}
+      - {at: 2, when: "!shape", from: run, to: res, packet: "Traceback… TimeoutError", tone: bad, caption: "Without a standard shape, the LLM gets a raw error dump, or the whole app crashes."}
+      - {at: 3, when: shape, from: res, to: llm2, packet: "retry once, then tell the user", tone: good, caption: "The LLM can read the error and decide sensibly."}
+      - {at: 3, when: "!shape", from: res, to: llm2, packet: "confused", tone: bad, caption: "The LLM can't tell what happened. Predictable results make agents predictable."}
+  exercise:
+    prompt: 'Write safe_run(fn, args). Run fn(**args). Return {"ok": True, "result": value} if it works, or {"ok": False, "error": "<ExceptionName>: <message>"} if it raises any exception.'
+    starter: |
+      def safe_run(fn, args):
+          return {"ok": True, "result": fn(**args)}
+    tests: |
+      def weather(city):
+          if city == "Atlantis":
+              raise ValueError("city not found")
+          return "31°C"
+      assert safe_run(weather, {"city": "Pune"}) == {"ok": True, "result": "31°C"}, "Wrap a good result."
+      assert safe_run(weather, {"city": "Atlantis"}) == {"ok": False, "error": "ValueError: city not found"}, "Wrap errors instead of crashing."
+    solution: |
+      def safe_run(fn, args):
+          try:
+              return {"ok": True, "result": fn(**args)}
+          except Exception as e:
+              return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+- topic: tool-design
+  code:
+    file: tool_specs.py
+    source: |
+      # Two descriptions of the same tool. The model only sees the description.
+      vague = {"name": "do_stuff", "description": "Does things with data", "params": {"x": "any"}}
+      clear = {
+          "name": "get_order_status",
+          "description": "Look up the delivery status of ONE order by its order ID, e.g. 'OD-1042'. Read-only.",
+          "params": {"order_id": "string, like OD-1042"},
+      }
+
+      def review(tool):
+          problems = []
+          if len(tool["name"].split("_")) < 2 or tool["name"] in ("do_stuff", "helper", "run"):
+              problems.append("name doesn't say what it does")
+          if len(tool["description"]) < 40:
+              problems.append("description too short to choose from")
+          if any(v in ("any", "") for v in tool["params"].values()):
+              problems.append("parameter has no type or example")
+          return problems or ["looks good"]
+
+      print("vague:", review(vague))
+      print("clear:", review(clear))
+    notes:
+      2: ["A vague tool: the model can't tell when to use it.", "Underspecified tool schema."]
+      3: ["A clear tool: name, purpose, example and limits.", "Well-specified tool schema."]
+      9: ["A simple review checklist for tool definitions.", "Lint for tool specs."]
+      11: ["The name should say what it does.", "Descriptive verb_noun naming."]
+      13: ["The description is how the model decides to use it.", "Descriptions drive tool selection."]
+      15: ["Every parameter needs a type or example.", "Typed, constrained inputs."]
+  exercise:
+    prompt: 'Write review(tool). tool is a dict with "name", "description" and "params". Return a list of problems: "bad name" if the name has no underscore, "short description" if the description is under 40 characters, and "untyped param" if any param value is "any" or empty. Return [] if there are none.'
+    starter: |
+      def review(tool):
+          return []
+    tests: |
+      good = {"name": "get_order_status", "description": "Look up the delivery status of one order by its ID.", "params": {"order_id": "string"}}
+      bad = {"name": "helper", "description": "Does things", "params": {"x": "any"}}
+      assert review(good) == [], "A clear tool has no problems."
+      assert review(bad) == ["bad name", "short description", "untyped param"], "Report every problem, in order."
+    solution: |
+      def review(tool):
+          problems = []
+          if "_" not in tool["name"]:
+              problems.append("bad name")
+          if len(tool["description"]) < 40:
+              problems.append("short description")
+          if any(v in ("any", "") for v in tool["params"].values()):
+              problems.append("untyped param")
+          return problems
+
+- topic: agent-state
+  try_scene:
+    engine: flow
+    title: Why keep facts in a state object?
+    track: [Step 1, Step 2, Step 3, Answer]
+    actors:
+      - {id: s1, label: Find flight, icon: search, x: 10, y: 50}
+      - {id: state, label: State, icon: list, x: 38, y: 50}
+      - {id: s3, label: Book hotel, icon: home, x: 64, y: 50}
+      - {id: out, label: Summary, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: state, label: Structured state, label_on: "ON · {city, dates, budget_left}", label_off: "OFF · facts only in chat text", track: 1, actor: state}
+    steps:
+      - {at: 0, active: [s1], notes: {s1: "flight ₹6,200 to Jaipur"}, caption: "Step 1 finds a flight for ₹6,200. The budget is ₹15,000."}
+      - {at: 1, when: state, from: s1, to: state, packet: "budget_left = 8,800", tone: good, notes: {state: "city: Jaipur · budget_left: 8,800"}, caption: "The facts go into a state object with named fields."}
+      - {at: 1, when: "!state", from: s1, to: state, packet: "'…the flight is about 6k I think…'", tone: bad, notes: {state: "buried in 40 messages"}, caption: "The facts are only in chat text, buried in a long conversation."}
+      - {at: 2, when: state, from: state, to: s3, packet: "hotel under 8,800", tone: good, caption: "The hotel step reads budget_left directly. No guessing."}
+      - {at: 2, when: "!state", from: state, to: s3, packet: "hotel under… 15,000?", tone: bad, caption: "The hotel step re-reads the chat and uses the full budget again."}
+      - {at: 3, when: state, from: s3, to: out, packet: "total ₹14,100 ✓", tone: good, caption: "The trip fits the budget. State is the agent's notebook."}
+      - {at: 3, when: "!state", from: s3, to: out, packet: "total ₹19,400 ✗", tone: bad, caption: "Over budget. Keep task facts in structured state, not just in chat."}
+  code:
+    file: state.py
+    source: |
+      from dataclasses import dataclass, field
+
+      @dataclass
+      class TripState:
+          city: str
+          budget: int
+          spent: int = 0
+          booked: list = field(default_factory=list)
+
+          @property
+          def budget_left(self):
+              return self.budget - self.spent
+
+          def book(self, item, price):
+              if price > self.budget_left:
+                  return f"can't book {item}: only {self.budget_left} left"
+              self.spent += price
+              self.booked.append(item)
+              return f"booked {item}"
+
+      state = TripState(city="Jaipur", budget=15000)
+      print(state.book("flight", 6200))
+      print(state.book("hotel", 9500))
+      print(state.book("hotel", 7900))
+      print(state)
+    notes:
+      3: ["A dataclass: a class that holds named fields.", "Typed state container."]
+      5: ["Every fact the task needs has a name.", "Explicit fields instead of free text."]
+      10: ["Derived facts are computed, never guessed.", "Computed property."]
+      14: ["Changes go through methods that enforce the rules.", "State transition with a guard."]
+      21: ["Create the state at the start of the task.", "Initial state."]
+      23: ["Too expensive: the state refuses it.", "Invariant protects the budget."]
+  exercise:
+    prompt: 'Write book(state, item, price). state is a dict with "budget", "spent" and "booked" (a list). If price fits in budget - spent, add it to spent, append item to booked and return True. Otherwise change nothing and return False.'
+    starter: |
+      def book(state, item, price):
+          state["spent"] += price
+          state["booked"].append(item)
+          return True
+    tests: |
+      s = {"budget": 15000, "spent": 0, "booked": []}
+      assert book(s, "flight", 6200) is True, "The flight fits."
+      assert book(s, "hotel", 9500) is False, "9,500 is more than the 8,800 left."
+      assert s == {"budget": 15000, "spent": 6200, "booked": ["flight"]}, "A refused booking changes nothing."
+      assert book(s, "hotel", 7900) is True and s["spent"] == 14100, "7,900 fits."
+    solution: |
+      def book(state, item, price):
+          if price > state["budget"] - state["spent"]:
+              return False
+          state["spent"] += price
+          state["booked"].append(item)
+          return True
+
+- topic: agent-memory
+  code:
+    file: memory.py
+    source: |
+      import json
+
+      class Memory:
+          def __init__(self, saved="{}"):
+              self.short = []                 # this conversation only
+              self.long = json.loads(saved)   # survives restarts
+
+          def hear(self, text):
+              self.short.append(text)
+              if text.lower().startswith("remember"):
+                  key, value = text[len("remember"):].split("=")
+                  self.long[key.strip()] = value.strip()
+
+          def recall(self, key):
+              return self.long.get(key, "I don't know yet")
+
+          def save(self):
+              return json.dumps(self.long)
+
+      m = Memory()
+      m.hear("hi there")
+      m.hear("remember diet = vegetarian")
+      saved = m.save()                # e.g. written to a database
+
+      tomorrow = Memory(saved)        # a new session
+      print(tomorrow.short, tomorrow.recall("diet"))
+    notes:
+      5: ["Short-term memory: this conversation only.", "Context-window memory."]
+      6: ["Long-term memory: loaded from storage, survives restarts.", "Persistent store."]
+      10: ["Some things are worth keeping forever.", "Write policy for long-term memory."]
+      14: ["Look up a remembered fact.", "Retrieval from long-term memory."]
+      17: ["Save long-term memory to storage.", "Serialise for persistence."]
+      25: ["Tomorrow: the chat is empty, but the preference is still there.", "Short-term resets, long-term persists."]
+  exercise:
+    prompt: 'Write remember(store, text) and recall(store, key). remember takes text like "remember city = Pune" and saves "Pune" under "city" in the store dict; any other text is ignored. recall returns the saved value, or None.'
+    starter: |
+      def remember(store, text):
+          pass
+
+      def recall(store, key):
+          return None
+    tests: |
+      s = {}
+      remember(s, "remember city = Pune")
+      remember(s, "how are you?")
+      assert recall(s, "city") == "Pune", "Saved facts can be recalled."
+      assert recall(s, "diet") is None, "Unknown keys give None."
+      assert len(s) == 1, "Ordinary chat isn't saved."
+    solution: |
+      def remember(store, text):
+          if text.lower().startswith("remember") and "=" in text:
+              key, value = text[len("remember"):].split("=", 1)
+              store[key.strip()] = value.strip()
+
+      def recall(store, key):
+          return store.get(key)
+
+- topic: agent-planning
+  try_scene:
+    engine: flow
+    title: Why plan before acting?
+    track: [Goal, Plan, Do steps, Result]
+    actors:
+      - {id: goal, label: Goal, icon: flask, x: 10, y: 50}
+      - {id: plan, label: Planner, icon: list, x: 38, y: 50}
+      - {id: exec, label: Executor, icon: wrench, x: 64, y: 50}
+      - {id: out, label: Result, icon: check, x: 90, y: 50}
+    switches:
+      - {id: plan, label: Plan first, label_on: "ON · write 4 steps, then do them", label_off: "OFF · act on the whole goal at once", track: 1, actor: plan}
+    steps:
+      - {at: 0, active: [goal], notes: {goal: "Jaipur trip under ₹15,000"}, caption: "A big goal: plan a trip to Jaipur under ₹15,000."}
+      - {at: 1, when: plan, from: goal, to: plan, packet: "1 flight · 2 hotel · 3 sights · 4 check budget", tone: good, caption: "The planner breaks it into small steps, each one tool call."}
+      - {at: 1, when: "!plan", from: goal, to: exec, packet: "do everything", tone: bad, caption: "No plan: the agent tries to do everything in one go."}
+      - {at: 2, when: plan, from: plan, to: exec, packet: "step 1 of 4…", tone: good, notes: {exec: "4 of 4 done"}, caption: "The executor works through the steps one by one and ticks them off."}
+      - {at: 2, when: "!plan", active: [exec], tone: bad, notes: {exec: "forgot the budget check"}, caption: "It books a flight and a hotel, and forgets to check the budget."}
+      - {at: 3, when: plan, from: exec, to: out, packet: "₹14,100 · all booked", tone: good, caption: "Every part is done and checked. Small steps are easier to get right."}
+      - {at: 3, when: "!plan", from: exec, to: out, packet: "₹19,400 · no sights", tone: bad, caption: "Over budget and half-finished. Plan, then execute."}
+  code:
+    file: planner.py
+    source: |
+      def plan(goal):
+          # Stand-in for an LLM call that writes the plan.
+          return ["find flight", "find hotel", "pick 3 sights", "check budget"]
+
+      tools = {
+          "find flight": lambda s: s.update(flight=6200),
+          "find hotel": lambda s: s.update(hotel=7900),
+          "pick 3 sights": lambda s: s.update(sights=["Amber Fort", "Hawa Mahal", "City Palace"]),
+          "check budget": lambda s: s.update(ok=s["flight"] + s["hotel"] <= 15000),
+      }
+
+      state = {}
+      steps = plan("Jaipur trip under 15000")
+      for n, step in enumerate(steps, start=1):
+          tools[step](state)
+          print(f"[{n}/{len(steps)}] {step} done")
+      print(state)
+    notes:
+      1: ["The planner turns a big goal into a list of steps.", "Task decomposition (an LLM in real apps)."]
+      5: ["One tool per step.", "Step-to-tool mapping."]
+      12: ["Shared state that each step adds to.", "Blackboard state."]
+      14: ["Do the steps in order and report progress.", "Plan execution loop."]
+      17: ["Everything done, including the budget check.", "Completed plan."]
+  exercise:
+    prompt: 'Write run_plan(steps, tools, state). Run tools[step](state) for each step in order and return the list of steps that ran. If a step has no tool, stop and return the steps done so far plus the string "missing: <step>".'
+    starter: |
+      def run_plan(steps, tools, state):
+          return steps
+    tests: |
+      tools = {"a": lambda s: s.update(a=1), "b": lambda s: s.update(b=2)}
+      s = {}
+      assert run_plan(["a", "b"], tools, s) == ["a", "b"] and s == {"a": 1, "b": 2}, "Run every step in order."
+      s2 = {}
+      assert run_plan(["a", "x", "b"], tools, s2) == ["a", "missing: x"], "Stop at a step with no tool."
+      assert s2 == {"a": 1}, "Steps after the missing one don't run."
+    solution: |
+      def run_plan(steps, tools, state):
+          done = []
+          for step in steps:
+              if step not in tools:
+                  return done + [f"missing: {step}"]
+              tools[step](state)
+              done.append(step)
+          return done
+
+- topic: reasoning-and-execution
+  try_scene:
+    engine: flow
+    title: Why look at the result before the next step?
+    track: [Thought, Action, Observation, Answer]
+    actors:
+      - {id: think, label: Thought, icon: brain, x: 10, y: 50}
+      - {id: act, label: Action, icon: wrench, x: 38, y: 50}
+      - {id: obs, label: Observation, icon: eye, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: observe, label: Read observations, label_on: "ON · think again after each result", label_off: "OFF · plan all steps up front, never look", track: 2, actor: obs}
+    steps:
+      - {at: 0, active: [think], notes: {think: "find the CEO, then their age"}, caption: "Question: 'How old is Acme's CEO?' Thought: first find who the CEO is."}
+      - {at: 1, from: think, to: act, packet: "search('Acme CEO')", tone: ask, caption: "Action: search for Acme's CEO."}
+      - {at: 2, when: observe, from: act, to: obs, packet: "'CEO changed in May: R. Iyer'", tone: good, notes: {obs: "new CEO: R. Iyer"}, caption: "Observation: the CEO changed in May. The next thought uses this: look up R. Iyer."}
+      - {at: 2, when: "!observe", active: [act], tone: bad, notes: {act: "already planned: lookup 'S. Rao'"}, caption: "Without reading the result, it follows its old plan and looks up the previous CEO."}
+      - {at: 3, when: observe, from: obs, to: out, packet: "R. Iyer is 47", tone: good, caption: "Correct, because each step reacted to what it just learned. That's ReAct."}
+      - {at: 3, when: "!observe", from: act, to: out, packet: "S. Rao is 61", tone: bad, caption: "Confidently wrong. Reason, act, observe, then reason again."}
+  code:
+    file: react.py
+    source: |
+      facts = {"Acme CEO": "R. Iyer (since May)", "R. Iyer age": "47"}
+
+      def search(q):
+          return facts.get(q, "no result")
+
+      def think(question, notes):
+          # Stand-in for the LLM: choose the next action from what we know.
+          if not notes:
+              return ("search", "Acme CEO")
+          if len(notes) == 1:
+              name = notes[0].split(" (")[0]
+              return ("search", f"{name} age")
+          return ("finish", f"Acme's CEO is {notes[0].split(' (')[0]}, aged {notes[1]}.")
+
+      notes = []
+      for turn in range(1, 5):
+          kind, arg = think("How old is Acme's CEO?", notes)
+          if kind == "finish":
+              print("Answer:", arg)
+              break
+          result = search(arg)
+          print(f"Thought {turn}: search {arg!r} -> Observation: {result}")
+          notes.append(result)
+    notes:
+      1: ["The facts a search tool can find.", "Simulated knowledge source."]
+      6: ["think() plays the LLM: it reads the notes and chooses.", "Reasoning step conditioned on observations."]
+      10: ["The second search uses the name found by the first.", "Next action depends on the last observation."]
+      16: ["Thought → action → observation, a few turns.", "ReAct loop with a turn limit."]
+      21: ["Run the action.", "Act."]
+      23: ["Add the observation so the next thought can use it.", "Observe and append to scratchpad."]
+  exercise:
+    prompt: 'Write react(think, tools, max_turns). Each turn call think(notes), which returns ("finish", text) or (tool_name, arg). On finish return text. Otherwise run tools[tool_name](arg), append the result to notes and continue. Return "gave up" after max_turns.'
+    starter: |
+      def react(think, tools, max_turns):
+          kind, arg = think([])
+          return arg
+    tests: |
+      tools = {"search": lambda q: {"Acme CEO": "R. Iyer", "R. Iyer age": "47"}.get(q, "?")}
+      def think(notes):
+          if not notes:
+              return ("search", "Acme CEO")
+          if len(notes) == 1:
+              return ("search", notes[0] + " age")
+          return ("finish", f"{notes[0]} is {notes[1]}")
+      assert react(think, tools, 5) == "R. Iyer is 47", "Use each observation for the next step."
+      assert react(think, tools, 2) == "gave up", "Stop after max_turns."
+    solution: |
+      def react(think, tools, max_turns):
+          notes = []
+          for _ in range(max_turns):
+              kind, arg = think(notes)
+              if kind == "finish":
+                  return arg
+              notes.append(tools[kind](arg))
+          return "gave up"
+
+- topic: errors-and-retries
+  try_scene:
+    engine: flow
+    title: Which errors are worth retrying?
+    track: [Call, Error, Decide, Outcome]
+    actors:
+      - {id: agent, label: Agent, icon: brain, x: 10, y: 50}
+      - {id: tool, label: Tool, icon: wrench, x: 38, y: 50}
+      - {id: policy, label: Retry policy, icon: settings, x: 64, y: 50}
+      - {id: out, label: Outcome, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: smart, label: Smart retries, label_on: "ON · retry timeouts only, with backoff", label_off: "OFF · retry every error, forever", track: 2, actor: policy}
+    steps:
+      - {at: 0, from: agent, to: tool, packet: "get_weather('Atlantis')", tone: ask, caption: "The agent calls a tool with a city that doesn't exist."}
+      - {at: 1, from: tool, to: policy, packet: "error: city not found", tone: bad, caption: "The tool replies 'city not found'. That's permanent: trying again won't change it."}
+      - {at: 2, when: smart, active: [policy], tone: good, notes: {policy: "permanent → don't retry"}, caption: "A smart policy sorts errors: timeouts are temporary, 'not found' is permanent."}
+      - {at: 2, when: "!smart", from: policy, to: tool, packet: "retry #1… #2… #50…", tone: bad, notes: {policy: "retrying everything"}, caption: "Retry everything: 50 identical calls, each one failing."}
+      - {at: 3, when: smart, from: policy, to: out, packet: "'No city called Atlantis. Did you mean Athens?'", tone: good, caption: "The agent reports the problem to the user straight away."}
+      - {at: 3, when: "!smart", from: policy, to: out, packet: "stuck · rate limited", tone: bad, caption: "Stuck, slow and blocked by the rate limit. Retry what's temporary; report what's permanent."}
+  exercise:
+    prompt: 'Write with_retries(fn, tries). Call fn(). If it raises TimeoutError, try again, up to tries attempts in total. Any other exception should not be retried: let it be raised straight away. If every attempt times out, return "gave up".'
+    starter: |
+      def with_retries(fn, tries):
+          try:
+              return fn()
+          except Exception:
+              return "gave up"
+    tests: |
+      calls = []
+      def flaky():
+          calls.append(1)
+          if len(calls) < 3:
+              raise TimeoutError("slow")
+          return "31°C"
+      assert with_retries(flaky, 3) == "31°C", "Retry timeouts until it works."
+      def always_slow():
+          raise TimeoutError("slow")
+      assert with_retries(always_slow, 2) == "gave up", "Give up after the last try."
+      def missing():
+          raise ValueError("city not found")
+      try:
+          with_retries(missing, 3)
+          assert False, "A permanent error must be raised, not retried."
+      except ValueError:
+          pass
+    solution: |
+      def with_retries(fn, tries):
+          for _ in range(tries):
+              try:
+                  return fn()
+              except TimeoutError:
+                  continue
+          return "gave up"
+
+- topic: human-in-the-loop
+  try_scene:
+    engine: flow
+    title: When should a person approve?
+    track: [Plan, Risk check, Human, Action]
+    actors:
+      - {id: agent, label: Agent, icon: brain, x: 10, y: 50}
+      - {id: gate, label: Approval gate, icon: lock, x: 38, y: 50}
+      - {id: human, label: Manager, icon: person, x: 64, y: 22}
+      - {id: tool, label: Send refund, icon: wrench, x: 88, y: 60}
+    switches:
+      - {id: gate, label: Approval for refunds, label_on: "ON · refunds over ₹5,000 need a yes", label_off: "OFF · the agent pays directly", track: 1, actor: gate}
+    steps:
+      - {at: 0, active: [agent], notes: {agent: "refund ₹48,000 (typo: meant ₹4,800)"}, caption: "The agent prepares a refund. It misread the amount: ₹48,000 instead of ₹4,800."}
+      - {at: 1, when: gate, from: agent, to: gate, packet: "refund ₹48,000", tone: good, notes: {gate: "over ₹5,000 → ask"}, caption: "The gate spots a risky action and pauses."}
+      - {at: 1, when: "!gate", from: agent, to: tool, packet: "refund ₹48,000", tone: bad, caption: "No gate: the payment goes straight out."}
+      - {at: 2, when: gate, from: gate, to: human, packet: "approve ₹48,000?", tone: ask, notes: {human: "that's wrong: ₹4,800"}, caption: "A manager sees the request and notices the extra zero."}
+      - {at: 2, when: "!gate", active: [tool], tone: bad, notes: {tool: "₹48,000 sent"}, caption: "₹48,000 is gone."}
+      - {at: 3, when: gate, from: human, to: tool, packet: "approved: ₹4,800", tone: good, caption: "The corrected refund goes out. Pause before anything you can't undo."}
+      - {at: 3, when: "!gate", active: [agent], tone: bad, caption: "Money paid can't be taken back. Risky actions need a human yes."}
+  code:
+    file: approval.py
+    source: |
+      RISKY = {"refund": 5000, "send_email": 0}  # tool -> threshold that needs approval
+
+      pending = []
+
+      def request(tool, amount=0, **args):
+          limit = RISKY.get(tool)
+          if limit is not None and amount > limit:
+              pending.append({"tool": tool, "amount": amount, "args": args})
+              return f"waiting for approval: {tool} {amount}"
+          return f"done: {tool} {amount}"
+
+      def approve(index, new_amount=None):
+          item = pending.pop(index)
+          amount = new_amount if new_amount is not None else item["amount"]
+          return f"done after approval: {item['tool']} {amount}"
+
+      print(request("refund", amount=1200, order="OD-1"))
+      print(request("refund", amount=48000, order="OD-2"))
+      print(approve(0, new_amount=4800))
+    notes:
+      1: ["Which tools are risky, and above what amount.", "Approval policy."]
+      3: ["Actions waiting for a person.", "Pending approval queue."]
+      7: ["Risky? Don't run it: queue it instead.", "Interrupt before side effects."]
+      12: ["A person approves, and can change it first.", "Human edits the action."]
+      17: ["A small refund goes through on its own.", "Below threshold."]
+      18: ["A large one waits for a person.", "Above threshold: paused."]
+  exercise:
+    prompt: 'Write needs_approval(tool, amount, limits). limits maps a tool name to the amount above which a person must approve. Return True if the tool is in limits and amount is greater than its limit, else False.'
+    starter: |
+      def needs_approval(tool, amount, limits):
+          return False
+    tests: |
+      limits = {"refund": 5000, "send_email": 0}
+      assert needs_approval("refund", 48000, limits) is True, "A big refund needs approval."
+      assert needs_approval("refund", 1200, limits) is False, "A small refund doesn't."
+      assert needs_approval("send_email", 1, limits) is True, "Any email to a customer needs approval."
+      assert needs_approval("search", 999999, limits) is False, "Safe tools never need approval."
+    solution: |
+      def needs_approval(tool, amount, limits):
+          return tool in limits and amount > limits[tool]
+
+- topic: agent-from-scratch
+  try_scene:
+    engine: flow
+    title: Which part keeps the agent honest?
+    track: [Goal, Loop, Tools, Limits, Answer]
+    actors:
+      - {id: goal, label: Goal, icon: flask, x: 10, y: 50}
+      - {id: loop, label: Loop, icon: brain, x: 36, y: 50}
+      - {id: tools, label: Tools, icon: wrench, x: 62, y: 24}
+      - {id: limits, label: Limits + retries, icon: shield, x: 62, y: 76}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: limits, label: Limits and retries, label_on: "ON · step limit, retries, checks", label_off: "OFF · just the loop and tools", track: 3, actor: limits}
+    steps:
+      - {at: 0, active: [goal], notes: {goal: "temp in Chennai in °F"}, caption: "Goal: the temperature in Chennai in Fahrenheit."}
+      - {at: 1, from: goal, to: loop, packet: "decide next action", tone: ask, caption: "The loop asks the decision function what to do."}
+      - {at: 2, from: loop, to: tools, packet: "get_weather → timeout", tone: bad, notes: {tools: "timed out once"}, caption: "The weather tool times out on the first try."}
+      - {at: 3, when: limits, from: tools, to: limits, packet: "retry once → 31°C", tone: good, notes: {limits: "1 retry · step 2 of 6"}, caption: "The retry policy tries again and it works. The step counter stays low."}
+      - {at: 3, when: "!limits", from: tools, to: loop, packet: "crash: TimeoutError", tone: bad, caption: "With no error handling, the whole agent crashes on one timeout."}
+      - {at: 4, when: limits, from: limits, to: out, packet: "about 88°F", tone: good, caption: "The answer arrives. The loop and tools do the work; limits and retries keep it reliable."}
+      - {at: 4, when: "!limits", active: [out], tone: bad, notes: {out: "no answer"}, caption: "No answer at all. Every real agent needs limits and error handling."}
+  code:
+    file: tiny_agent.py
+    source: |
+      calls = {"get_weather": 0}
+
+      def get_weather(city):
+          calls["get_weather"] += 1
+          if calls["get_weather"] == 1:
+              raise TimeoutError("slow server")
+          return 31
+
+      def to_f(c):
+          return c * 9 / 5 + 32
+
+      TOOLS = {"get_weather": get_weather, "to_f": to_f}
+
+      def decide(state):
+          if "c" not in state:
+              return ("get_weather", {"city": "Chennai"}, "c")
+          if "f" not in state:
+              return ("to_f", {"c": state["c"]}, "f")
+          return ("finish", f"About {round(state['f'])}°F in Chennai", None)
+
+      def run(max_steps=6, retries=2):
+          state = {}
+          for step in range(1, max_steps + 1):
+              tool, args, key = decide(state)
+              if tool == "finish":
+                  return args, step
+              for attempt in range(retries + 1):
+                  try:
+                      state[key] = TOOLS[tool](**args)
+                      break
+                  except TimeoutError:
+                      print(f"step {step}: {tool} timed out (try {attempt + 1})")
+              else:
+                  return f"{tool} kept failing", step
+          return "step limit reached", max_steps
+
+      print(run())
+    notes:
+      3: ["A tool that fails the first time, like real APIs sometimes do.", "Flaky dependency."]
+      12: ["The tool registry.", "Name → function."]
+      14: ["The decision function plays the LLM.", "Policy over state."]
+      21: ["The loop has a step limit and a retry budget.", "Bounded loop with retries."]
+      27: ["Each tool call gets a few attempts.", "Per-call retry."]
+      33: ["Out of retries: stop and say which tool failed.", "for-else: runs when the loop never hit break."]
+      35: ["Out of steps: stop.", "Step budget exhausted."]
+  exercise:
+    prompt: 'Write run(decide, tools, max_steps). state starts as {}. Each step call decide(state), which returns ("finish", text) or (tool, key, args). On finish return text. Otherwise store tools[tool](**args) in state[key]. Return "step limit reached" if max_steps run out.'
+    starter: |
+      def run(decide, tools, max_steps):
+          return "step limit reached"
+    tests: |
+      tools = {"weather": lambda city: 31, "to_f": lambda c: c * 9 / 5 + 32}
+      def decide(state):
+          if "c" not in state:
+              return ("weather", "c", {"city": "Chennai"})
+          if "f" not in state:
+              return ("to_f", "f", {"c": state["c"]})
+          return ("finish", f"About {round(state['f'])}°F")
+      assert run(decide, tools, 5) == "About 88°F", "Run the tools, then finish."
+      assert run(decide, tools, 2) == "step limit reached", "Two steps aren't enough to finish."
+    solution: |
+      def run(decide, tools, max_steps):
+          state = {}
+          for _ in range(max_steps):
+              action = decide(state)
+              if action[0] == "finish":
+                  return action[1]
+              tool, key, args = action
+              state[key] = tools[tool](**args)
+          return "step limit reached"

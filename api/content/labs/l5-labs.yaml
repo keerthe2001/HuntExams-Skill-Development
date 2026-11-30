@@ -1,0 +1,438 @@
+- slug: lab-chatbot-vs-agent
+  title: Turn a chatbot into an agent
+  topic: intro-to-agents
+  body:
+    intro: >-
+      You'll start with a chatbot that can only guess, then add a tool, memory and a loop until
+      it becomes an agent that checks facts before answering.
+    minutes: 10
+    steps:
+      - id: chatbot
+        say: "Write a chatbot that answers from memory only."
+        starter: ""
+        show: |
+          def chatbot(question):
+              return "Probably about 30°C."
+        check: {expr: "chatbot('temp?') == 'Probably about 30°C.'", fail: "chatbot should return 'Probably about 30°C.'"}
+      - id: tool
+        say: "Give it a tool that returns the real temperature."
+        append: "\n"
+        show: |
+          def get_temp(city):
+              return 31
+        check: {expr: "get_temp('Chennai') == 31", fail: "get_temp should return 31."}
+      - id: loop
+        say: "Write the agent: loop, use the tool when it has no data, then answer."
+        append: "\n"
+        show: |
+          def agent(question, max_steps=3):
+              memory = {}
+              for _ in range(max_steps):
+                  if "temp" not in memory:
+                      memory["temp"] = get_temp("Chennai")
+                      continue
+                  return f"It's {memory['temp']}°C right now."
+              return "Stopped."
+
+          print(agent("temp in Chennai?"))
+        check: {stdout: "It's 31°C right now.", fail: "It should print It's 31°C right now."}
+        explain: "Same question, but now it checks before it answers. Loop + tool + memory = agent."
+
+- slug: lab-agent-parts
+  title: Assemble an agent's parts
+  topic: agent-architecture
+  body:
+    intro: >-
+      You'll put together the parts of an agent app: a decision function, a tool registry, a
+      guardrail and state, and watch the guardrail stop a bad action.
+    minutes: 12
+    steps:
+      - id: parts
+        say: "Create the tool registry, a guardrail and the state."
+        starter: ""
+        show: |
+          tools = {"delete": lambda path: f"deleted {path}"}
+          def no_root(action):
+              return "path too broad" if action["args"]["path"] == "/" else None
+          state = {"steps": 0}
+        check: {expr: "no_root({'args': {'path': '/'}}) == 'path too broad'", fail: "no_root should block the path '/'."}
+      - id: step
+        say: "Write step(action): check the guardrail, then run the tool and count the step."
+        append: "\n"
+        show: |
+          def step(action):
+              problem = no_root(action)
+              if problem:
+                  return f"blocked: {problem}"
+              state["steps"] += 1
+              return tools[action["tool"]](**action["args"])
+        check: {expr: "callable(step)", fail: "Define step(action)."}
+      - id: try
+        say: "Try a dangerous action and a safe one."
+        append: "\n"
+        show: |
+          print(step({"tool": "delete", "args": {"path": "/"}}))
+          print(step({"tool": "delete", "args": {"path": "/old"}}), state["steps"])
+        check: {stdout: "deleted /old 1", fail: "The safe delete should run and count 1 step."}
+        explain: "The decision can be wrong. The architecture around it decides what actually runs."
+
+- slug: lab-tool-runner
+  title: Run tool calls safely
+  topic: tool-calling
+  body:
+    intro: >-
+      You'll write the runner that sits between the model and your tools: it checks the call and
+      always returns a result in the same shape.
+    minutes: 12
+    steps:
+      - id: tools
+        say: "Register a tool and its expected argument types."
+        starter: ""
+        show: |
+          TOOLS = {"get_weather": lambda city: f"{city}: 31°C"}
+          SCHEMAS = {"get_weather": {"city": str}}
+        check: {expr: "TOOLS['get_weather']('Pune') == 'Pune: 31°C'", fail: "get_weather('Pune') should return 'Pune: 31°C'."}
+      - id: runner
+        say: "Write run_call(call): unknown tool or wrong type gives an error; otherwise run it."
+        append: "\n"
+        show: |
+          def run_call(call):
+              name, args = call.get("tool"), call.get("args", {})
+              if name not in TOOLS:
+                  return {"ok": False, "error": f"unknown tool {name}"}
+              for field, kind in SCHEMAS[name].items():
+                  if not isinstance(args.get(field), kind):
+                      return {"ok": False, "error": f"{field} must be {kind.__name__}"}
+              return {"ok": True, "result": TOOLS[name](**args)}
+        check: {expr: "run_call({'tool': 'x'})['ok'] is False", fail: "An unknown tool should give ok False."}
+      - id: calls
+        say: "Try a typo, a wrong type and a good call."
+        append: "\n"
+        show: |
+          for call in ({"tool": "get_wether", "args": {"city": "Pune"}}, {"tool": "get_weather", "args": {"city": 42}}, {"tool": "get_weather", "args": {"city": "Pune"}}):
+              print(run_call(call))
+        check: {stdout: "{'ok': True, 'result': 'Pune: 31°C'}", fail: "The last call should succeed."}
+        explain: "Every outcome has the same shape, so the model can always read what happened."
+
+- slug: lab-tool-review
+  title: Review tool definitions
+  topic: tool-design
+  body:
+    intro: >-
+      You'll write a checklist that reviews tool definitions the way a good engineer would:
+      clear names, useful descriptions and typed parameters.
+    minutes: 10
+    steps:
+      - id: tools
+        say: "Store a vague tool and a clear one."
+        starter: ""
+        show: |
+          vague = {"name": "helper", "description": "Does things", "params": {"x": "any"}}
+          clear = {"name": "get_order_status", "description": "Look up the delivery status of one order by its ID, like OD-1042.", "params": {"order_id": "string"}}
+        check: {expr: "clear['name'] == 'get_order_status'", fail: "Store both tools."}
+      - id: review
+        say: "Write review(tool) with three checks."
+        append: "\n"
+        show: |
+          def review(tool):
+              problems = []
+              if "_" not in tool["name"]:
+                  problems.append("bad name")
+              if len(tool["description"]) < 40:
+                  problems.append("short description")
+              if any(v in ("any", "") for v in tool["params"].values()):
+                  problems.append("untyped param")
+              return problems
+        check: {expr: "review(clear) == []", fail: "The clear tool should pass."}
+      - id: print
+        say: "Print the review of both tools."
+        append: "\n"
+        show: 'print(review(vague), review(clear))'
+        check: {stdout: "['bad name', 'short description', 'untyped param'] []", fail: "It should print the vague tool's 3 problems and []"}
+        explain: "The model chooses tools by reading these fields. Vague definitions get misused."
+
+- slug: lab-task-state
+  title: Keep task facts in state
+  topic: agent-state
+  body:
+    intro: >-
+      You'll build a trip-planning state object that tracks the budget, and see it refuse a
+      booking that would go over.
+    minutes: 12
+    steps:
+      - id: dataclass
+        say: "Define the state with named fields."
+        starter: "from dataclasses import dataclass, field\n"
+        show: |
+          @dataclass
+          class Trip:
+              budget: int
+              spent: int = 0
+              booked: list = field(default_factory=list)
+        check: {expr: "Trip(15000).spent == 0", fail: "A new Trip should have spent 0."}
+      - id: book
+        say: "Add a book() function that only books what fits."
+        append: "\n"
+        show: |
+          def book(trip, item, price):
+              if price > trip.budget - trip.spent:
+                  return f"can't book {item}"
+              trip.spent += price
+              trip.booked.append(item)
+              return f"booked {item}"
+        check: {expr: "callable(book)", fail: "Define book(trip, item, price)."}
+      - id: use
+        say: "Book a flight, try an expensive hotel, then a cheaper one."
+        append: "\n"
+        show: |
+          trip = Trip(15000)
+          print(book(trip, "flight", 6200), "|", book(trip, "hotel", 9500), "|", book(trip, "hotel", 7900))
+          print(trip.spent, trip.booked)
+        check: {stdout: "14100 ['flight', 'hotel']", fail: "It should print 14100 ['flight', 'hotel']"}
+        explain: "The state knew exactly how much was left, so the over-budget hotel was refused."
+
+- slug: lab-long-memory
+  title: Remember across sessions
+  topic: agent-memory
+  body:
+    intro: >-
+      You'll give an agent short-term memory for one chat and long-term memory saved as JSON, so
+      a preference survives a restart.
+    minutes: 12
+    steps:
+      - id: start
+        say: "Start a session with empty short-term and long-term memory."
+        starter: "import json\n"
+        show: |
+          short, long = [], {}
+        check: {expr: "short == [] and long == {}", fail: "Start with empty memories."}
+      - id: hear
+        say: "Hear two messages; save 'remember' facts to long-term memory."
+        append: "\n"
+        show: |
+          for msg in ["hi there", "remember diet = vegetarian"]:
+              short.append(msg)
+              if msg.startswith("remember"):
+                  key, value = msg[len("remember"):].split("=")
+                  long[key.strip()] = value.strip()
+          saved = json.dumps(long)
+        check: {expr: "json.loads(saved) == {'diet': 'vegetarian'}", fail: "saved should hold diet = vegetarian."}
+      - id: restart
+        say: "Restart: short-term memory is empty, long-term is loaded from what was saved."
+        append: "\n"
+        show: |
+          short, long = [], json.loads(saved)
+          print(len(short), long.get("diet"))
+        check: {stdout: "0 vegetarian", fail: "It should print 0 vegetarian"}
+        explain: "The chat is gone, but the preference survived. That's the difference between the two memories."
+
+- slug: lab-plan-execute
+  title: Plan, then execute
+  topic: agent-planning
+  body:
+    intro: >-
+      You'll break a goal into steps, map each step to a tool, and run the plan while tracking
+      progress in shared state.
+    minutes: 12
+    steps:
+      - id: plan
+        say: "Write the plan as a list of steps."
+        starter: ""
+        show: |
+          plan = ["find flight", "find hotel", "check budget"]
+        check: {expr: "len(plan) == 3", fail: "The plan should have 3 steps."}
+      - id: tools
+        say: "Give each step a tool that updates the state."
+        append: "\n"
+        show: |
+          state = {}
+          tools = {
+              "find flight": lambda s: s.update(flight=6200),
+              "find hotel": lambda s: s.update(hotel=7900),
+              "check budget": lambda s: s.update(ok=s["flight"] + s["hotel"] <= 15000),
+          }
+        check: {expr: "set(tools) == set(plan)", fail: "There should be a tool for every step."}
+      - id: run
+        say: "Run the plan in order and print the result."
+        append: "\n"
+        show: |
+          for n, step in enumerate(plan, start=1):
+              tools[step](state)
+              print(f"[{n}/{len(plan)}] {step}")
+          print(state)
+        check: {stdout: "'ok': True", fail: "The final state should have ok True."}
+        explain: "Small steps, each checked. The budget check runs because it was part of the plan."
+
+- slug: lab-react-loop
+  title: Build a ReAct loop
+  topic: reasoning-and-execution
+  body:
+    intro: >-
+      You'll build the thought → action → observation loop and see the second action depend on
+      what the first one found.
+    minutes: 12
+    steps:
+      - id: tool
+        say: "Write a search tool over a few facts."
+        starter: ""
+        show: |
+          facts = {"Acme CEO": "R. Iyer", "R. Iyer age": "47"}
+          search = lambda q: facts.get(q, "no result")
+        check: {expr: "search('Acme CEO') == 'R. Iyer'", fail: "search('Acme CEO') should return 'R. Iyer'."}
+      - id: think
+        say: "Write think(notes): the next action depends on what's been observed."
+        append: "\n"
+        show: |
+          def think(notes):
+              if not notes:
+                  return ("search", "Acme CEO")
+              if len(notes) == 1:
+                  return ("search", notes[0] + " age")
+              return ("finish", f"{notes[0]} is {notes[1]}")
+        check: {expr: "think(['R. Iyer']) == ('search', 'R. Iyer age')", fail: "After finding the CEO, it should look up their age."}
+      - id: loop
+        say: "Run the loop: think, act, observe."
+        append: "\n"
+        show: |
+          notes = []
+          for _ in range(4):
+              kind, arg = think(notes)
+              if kind == "finish":
+                  print(arg)
+                  break
+              notes.append(search(arg))
+        check: {stdout: "R. Iyer is 47", fail: "It should print R. Iyer is 47"}
+        explain: "The second search used the name the first one found. That's why ReAct reads every observation."
+
+- slug: lab-retry-policy
+  title: Retry only what's temporary
+  topic: errors-and-retries
+  body:
+    intro: >-
+      You'll write a retry wrapper that retries timeouts, gives up after a few tries, and lets
+      permanent errors through straight away.
+    minutes: 12
+    steps:
+      - id: flaky
+        say: "Write a tool that times out twice, then works."
+        starter: ""
+        show: |
+          attempts = []
+          def flaky():
+              attempts.append(1)
+              if len(attempts) < 3:
+                  raise TimeoutError("slow server")
+              return "31°C"
+        check: {expr: "callable(flaky)", fail: "Define flaky()."}
+      - id: retry
+        say: "Write with_retries(fn, tries): retry TimeoutError only."
+        append: "\n"
+        show: |
+          def with_retries(fn, tries=3):
+              for n in range(1, tries + 1):
+                  try:
+                      return fn()
+                  except TimeoutError as e:
+                      print(f"try {n} failed: {e}")
+              return "gave up"
+        check: {expr: "callable(with_retries)", fail: "Define with_retries."}
+      - id: use
+        say: "Run it, then check a permanent error isn't retried."
+        append: "\n"
+        show: |
+          print(with_retries(flaky))
+          def missing():
+              raise ValueError("city not found")
+          try:
+              with_retries(missing)
+          except ValueError as e:
+              print("not retried:", e)
+        check: {stdout: "not retried: city not found", fail: "The ValueError should be raised, not retried."}
+        explain: "Two timeouts were retried. 'city not found' went straight to the caller."
+
+- slug: lab-approval-gate
+  title: Add an approval gate
+  topic: human-in-the-loop
+  body:
+    intro: >-
+      You'll stop risky actions before they run, queue them for a person, and let the person fix
+      the amount before approving.
+    minutes: 12
+    steps:
+      - id: policy
+        say: "Set the approval rule: refunds over ₹5,000 need a person."
+        starter: ""
+        show: |
+          LIMITS = {"refund": 5000}
+          pending = []
+        check: {expr: "LIMITS['refund'] == 5000", fail: "Refunds over 5000 need approval."}
+      - id: request
+        say: "Write request(tool, amount): queue risky ones, run the rest."
+        append: "\n"
+        show: |
+          def request(tool, amount):
+              if tool in LIMITS and amount > LIMITS[tool]:
+                  pending.append({"tool": tool, "amount": amount})
+                  return "waiting for approval"
+              return f"done: {tool} {amount}"
+        check: {expr: "request('refund', 1200) == 'done: refund 1200'", fail: "A small refund should run straight away."}
+      - id: approve
+        say: "Request a big refund, then approve it with the corrected amount."
+        append: "\n"
+        show: |
+          print(request("refund", 48000))
+          item = pending.pop(0)
+          print(f"approved: {item['tool']} 4800 (was {item['amount']})")
+        check: {stdout: "approved: refund 4800 (was 48000)", fail: "It should print approved: refund 4800 (was 48000)"}
+        explain: "The extra zero was caught by a person before any money moved."
+
+- slug: lab-agent-from-scratch
+  title: Build a complete agent from scratch
+  topic: agent-from-scratch
+  body:
+    intro: >-
+      You'll write a full agent in plain Python: tools, a decision function, and a loop with a
+      step limit and retries that survives a flaky tool.
+    minutes: 20
+    steps:
+      - id: tools
+        say: "Write two tools. The weather tool fails the first time."
+        starter: ""
+        show: |
+          calls = []
+          def get_weather(city):
+              calls.append(city)
+              if len(calls) == 1:
+                  raise TimeoutError("slow")
+              return 31
+          TOOLS = {"get_weather": get_weather, "to_f": lambda c: c * 9 / 5 + 32}
+        check: {expr: "TOOLS['to_f'](100) == 212", fail: "to_f(100) should be 212."}
+      - id: decide
+        say: "Write decide(state): weather first, then convert, then finish."
+        append: "\n"
+        show: |
+          def decide(state):
+              if "c" not in state:
+                  return ("get_weather", "c", {"city": "Chennai"})
+              if "f" not in state:
+                  return ("to_f", "f", {"c": state["c"]})
+              return ("finish", f"About {round(state['f'])}°F", None)
+        check: {expr: "decide({})[0] == 'get_weather'", fail: "With empty state it should get the weather first."}
+      - id: loop
+        say: "Write the loop with a step limit and one retry per tool call, and run it."
+        append: "\n"
+        show: |
+          state = {}
+          for step in range(6):
+              tool, key, args = decide(state)
+              if tool == "finish":
+                  print(key)
+                  break
+              for attempt in range(2):
+                  try:
+                      state[key] = TOOLS[tool](**args)
+                      break
+                  except TimeoutError:
+                      print("timeout, retrying")
+        check: {stdout: "About 88°F", fail: "It should print About 88°F"}
+        explain: "One timeout, one retry, one answer, all inside a step limit. That's a real agent's skeleton."
