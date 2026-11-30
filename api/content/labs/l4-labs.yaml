@@ -1,0 +1,605 @@
+- slug: lab-rag-pipeline
+  title: Build the RAG loop end to end
+  topic: rag-architecture
+  body:
+    intro: >-
+      You'll wire the three moves of RAG together with stand-ins: retrieve the right chunk,
+      build a grounded prompt, and answer from it.
+    minutes: 12
+    steps:
+      - id: chunks
+        say: "Store a few chunks of a policy."
+        starter: ""
+        show: |
+          chunks = ["Casual leave is 12 days a year.", "Pantry opens at 9.", "Unused leave cannot be carried forward."]
+        check: {expr: "len(chunks) == 3", fail: "chunks should have 3 entries."}
+      - id: retrieve
+        say: "Retrieve: keep chunks that share a word with the question."
+        append: "\n"
+        show: |
+          question = "how many casual leave days"
+          words = set(question.split())
+          found = [c for c in chunks if words & set(c.lower().strip(".").split())]
+        check: {expr: "found == ['Casual leave is 12 days a year.', 'Unused leave cannot be carried forward.']", fail: "found should hold the two leave chunks."}
+      - id: prompt
+        say: "Build the grounded prompt and print it."
+        append: "\n"
+        show: |
+          prompt = "Answer using only this:\n" + "\n".join(found) + f"\n\nQ: {question}"
+          print(prompt)
+        check: {stdout: "Answer using only this:", fail: "Print the prompt starting with 'Answer using only this:'"}
+        explain: "Retrieve, then put the found text in front of the question. That's RAG."
+
+- slug: lab-ingest-files
+  title: Load files into clean documents
+  topic: document-ingestion
+  body:
+    intro: >-
+      You'll load an HTML page and a multi-page "PDF" into documents that keep their source and
+      page, ready for chunking.
+    minutes: 12
+    steps:
+      - id: files
+        say: "Store two raw files."
+        starter: "import re\n"
+        show: |
+          files = {
+              "faq.html": "<h1>FAQ</h1><p>Pantry opens at <b>9</b>.</p>",
+              "policy.pdf": "Page 1\nCasual leave is 12 days.\nPage 2\nSick leave needs a note.",
+          }
+        check: {expr: "len(files) == 2", fail: "files should have 2 entries."}
+      - id: html
+        say: "Load the HTML: strip tags and keep the source."
+        append: "\n"
+        show: |
+          docs = []
+          text = re.sub(r"<[^>]+>", " ", files["faq.html"])
+          docs.append({"text": " ".join(text.split()), "source": "faq.html", "page": 1})
+        check: {expr: "docs[0]['text'] == 'FAQ Pantry opens at 9 .'", fail: "The HTML text should be 'FAQ Pantry opens at 9 .'"}
+      - id: pdf
+        say: "Load the PDF page by page, keeping page numbers, and print the documents."
+        append: "\n"
+        show: |
+          pages = re.split(r"Page \d+\n", files["policy.pdf"])[1:]
+          for n, p in enumerate(pages, start=1):
+              docs.append({"text": p.strip(), "source": "policy.pdf", "page": n})
+          print([(d["source"], d["page"]) for d in docs])
+        check: {stdout: "[('faq.html', 1), ('policy.pdf', 1), ('policy.pdf', 2)]", fail: "Print the source and page of each document."}
+        explain: "Every document knows where it came from. Answers can cite 'policy.pdf, page 2'."
+
+- slug: lab-clean-text
+  title: Clean extracted text
+  topic: preprocessing
+  body:
+    intro: >-
+      You'll clean the kind of text PDFs produce: page headers, page numbers, broken hyphenation
+      and messy spacing.
+    minutes: 10
+    steps:
+      - id: raw
+        say: "Store some raw extracted text."
+        starter: "import re\n"
+        show: |
+          raw = "ACME HR  Page 4 of 12   Casual leave is 12 days.  Leave can- not be carried forward."
+        check: {expr: "'Page 4 of 12' in raw", fail: "Store the raw text exactly."}
+      - id: clean
+        say: "Remove the header and page number, rejoin the broken word, and collapse spaces."
+        append: "\n"
+        show: |
+          text = raw.replace("ACME HR", "")
+          text = re.sub(r"Page \d+ of \d+", "", text)
+          text = re.sub(r"(\w+)- (\w+)", r"\1\2", text)
+          text = re.sub(r"\s+", " ", text).strip()
+        check: {expr: "text == 'Casual leave is 12 days. Leave cannot be carried forward.'", fail: "text should be the two clean sentences."}
+      - id: print
+        say: "Print the clean text and how many characters you saved."
+        append: "\n"
+        show: 'print(text, len(raw) - len(text))'
+        check: {stdout: "cannot be carried forward. 27", fail: "It should print the clean text and 27"}
+        explain: "A quarter of the raw text was noise that would have gone into every chunk."
+
+- slug: lab-sentence-chunks
+  title: Chunk by sentences
+  topic: chunking-strategies
+  body:
+    intro: >-
+      You'll compare fixed-size chunks with sentence-aware chunks on the same text and see which
+      one keeps the meaning intact.
+    minutes: 12
+    steps:
+      - id: fixed
+        say: "Cut the document into fixed 25-character pieces."
+        starter: ""
+        show: |
+          doc = "Leave is 12 days. It cannot be carried forward. Sick leave needs a note."
+          fixed = [doc[i:i + 25] for i in range(0, len(doc), 25)]
+        check: {expr: "fixed[0] == 'Leave is 12 days. It cann'", fail: "The first fixed piece ends in the middle of a word."}
+        explain: "The first piece ends at 'cann'. That's the problem with fixed sizes."
+      - id: sentences
+        say: "Split into sentences instead."
+        append: "\n"
+        show: |
+          sentences = [s if s.endswith(".") else s + "." for s in doc.split(". ")]
+        check: {expr: "len(sentences) == 3", fail: "There should be 3 sentences."}
+      - id: pack
+        say: "Pack whole sentences into chunks of at most 50 characters, and print them."
+        append: "\n"
+        show: |
+          chunks, cur = [], ""
+          for s in sentences:
+              if cur and len(cur) + 1 + len(s) > 50:
+                  chunks.append(cur)
+                  cur = s
+              else:
+                  cur = (cur + " " + s).strip()
+          chunks.append(cur)
+          print(chunks)
+        check: {stdout: "['Leave is 12 days. It cannot be carried forward.', 'Sick leave needs a note.']", fail: "It should print two chunks of whole sentences."}
+
+- slug: lab-batch-embed
+  title: Batch and cache embeddings
+  topic: embedding-generation
+  body:
+    intro: >-
+      You'll skip chunks that are already embedded, send the rest in batches, and count how many
+      API calls you saved.
+    minutes: 10
+    steps:
+      - id: chunks
+        say: "Store 7 chunks and a cache of the 4 already embedded."
+        starter: ""
+        show: |
+          chunks = [f"chunk {n}" for n in range(7)]
+          cache = {"chunk 0", "chunk 1", "chunk 2", "chunk 3"}
+        check: {expr: "len(chunks) == 7 and len(cache) == 4", fail: "7 chunks, 4 cached."}
+      - id: todo
+        say: "Keep only the chunks that aren't cached yet."
+        append: "\n"
+        show: |
+          todo = [c for c in chunks if c not in cache]
+        check: {expr: "todo == ['chunk 4', 'chunk 5', 'chunk 6']", fail: "todo should be chunks 4, 5 and 6."}
+      - id: batch
+        say: "Split them into batches of 2 and print how many calls that takes."
+        append: "\n"
+        show: |
+          batches = [todo[i:i + 2] for i in range(0, len(todo), 2)]
+          print(len(batches), "calls instead of", len(chunks))
+        check: {stdout: "2 calls instead of 7", fail: "It should print 2 calls instead of 7"}
+        explain: "The cache removed 4 calls and batching removed 1 more."
+
+- slug: lab-stable-ids
+  title: Store chunks with stable IDs
+  topic: vector-storage
+  body:
+    intro: >-
+      You'll save chunks under IDs built from the file name and position, re-ingest an updated
+      file, and check nothing was duplicated.
+    minutes: 10
+    steps:
+      - id: save
+        say: "Write save(source, chunks) using IDs like 'policy.pdf#0'."
+        starter: ""
+        show: |
+          store = {}
+
+          def save(source, chunks):
+              for n, text in enumerate(chunks):
+                  store[f"{source}#{n}"] = {"text": text, "source": source}
+        check: {expr: "store == {}", fail: "Start with an empty store."}
+      - id: twice
+        say: "Save the policy, then save the updated version."
+        append: "\n"
+        show: |
+          save("policy.pdf", ["Casual leave is 12 days", "Sick leave needs a note"])
+          save("policy.pdf", ["Casual leave is 14 days", "Sick leave needs a note"])
+        check: {expr: "len(store) == 2", fail: "There should still be only 2 records."}
+      - id: show
+        say: "Print the number of records and chunk 0's text."
+        append: "\n"
+        show: 'print(len(store), store["policy.pdf#0"]["text"])'
+        check: {stdout: "2 Casual leave is 14 days", fail: "It should print 2 Casual leave is 14 days"}
+        explain: "The update replaced the old text instead of adding a second, outdated copy."
+
+- slug: lab-dense-search
+  title: Retrieve by meaning
+  topic: dense-retrieval
+  body:
+    intro: >-
+      You'll rank chunks by embedding similarity, add a minimum score, and see where dense
+      retrieval mixes up exact codes.
+    minutes: 12
+    steps:
+      - id: setup
+        say: "Store three chunk embeddings: [time-off, errors, printers]."
+        starter: "import math\n"
+        show: |
+          chunks = {"Leave balance in the HR portal": [0.9, 0.0, 0.1], "Fix for error E-4417": [0.0, 0.95, 0.2], "Fix for error E-4402": [0.0, 0.94, 0.25]}
+          cos = lambda a, b: sum(x * y for x, y in zip(a, b)) / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+        check: {expr: "len(chunks) == 3", fail: "chunks should have 3 entries."}
+      - id: rank
+        say: "Rank chunks for a 'time off' query."
+        append: "\n"
+        show: |
+          q = [0.85, 0.05, 0.1]
+          best = max(chunks, key=lambda c: cos(q, chunks[c]))
+        check: {expr: "best == 'Leave balance in the HR portal'", fail: "The leave chunk should win."}
+        explain: "Different words, same meaning: dense retrieval works."
+      - id: codes
+        say: "Now query for 'error E-4402' and print both error scores."
+        append: "\n"
+        show: |
+          q2 = [0.0, 0.95, 0.2]
+          print(round(cos(q2, chunks["Fix for error E-4417"]), 3), round(cos(q2, chunks["Fix for error E-4402"]), 3))
+        check: {stdout: "1.0 0.999", fail: "It should print 1.0 0.999"}
+        explain: "The wrong code scores higher. Exact identifiers need keyword search as well."
+
+- slug: lab-bm25
+  title: Score keywords like BM25
+  topic: sparse-retrieval-bm25
+  body:
+    intro: >-
+      You'll compute IDF so rare words count more, score documents for a query, and see the exact
+      error code win.
+    minutes: 12
+    steps:
+      - id: docs
+        say: "Store three documents."
+        starter: "import math\n"
+        show: |
+          docs = ["error e-4417 fix", "error e-4402 fix", "printer setup guide"]
+        check: {expr: "len(docs) == 3", fail: "docs should have 3 entries."}
+      - id: idf
+        say: "Write idf(word): rare words get bigger weights."
+        append: "\n"
+        show: |
+          def idf(word):
+              n = sum(1 for d in docs if word in d.split())
+              return math.log((len(docs) + 1) / (n + 1)) + 1
+        check: {expr: "idf('e-4402') > idf('error')", fail: "The rare code should weigh more than 'error'."}
+      - id: score
+        say: "Score each document for 'error e-4402 printer' and print the best."
+        append: "\n"
+        show: |
+          query = "error e-4402 printer".split()
+          scores = {d: round(sum(idf(w) for w in query if w in d.split()), 2) for d in docs}
+          print(max(scores, key=scores.get), scores[max(scores, key=scores.get)])
+        check: {stdout: "error e-4402 fix 2.98", fail: "It should print error e-4402 fix 2.98"}
+        explain: "'error' is common, so it adds little. The rare code decides the winner."
+
+- slug: lab-hybrid
+  title: Merge two rankings with RRF
+  topic: hybrid-search
+  body:
+    intro: >-
+      You'll merge a dense ranking and a keyword ranking with reciprocal rank fusion and see the
+      combined list put the right answer first.
+    minutes: 10
+    steps:
+      - id: rankings
+        say: "Store the two rankings."
+        starter: ""
+        show: |
+          dense = ["E-4417 fix", "Printer guide", "E-4402 fix"]
+          keyword = ["E-4402 fix", "Printer guide", "E-4417 fix"]
+        check: {expr: "dense[0] == 'E-4417 fix' and keyword[0] == 'E-4402 fix'", fail: "Store both rankings."}
+      - id: rrf
+        say: "Add 1 / (60 + rank) for each list a document appears in."
+        append: "\n"
+        show: |
+          scores = {}
+          for ranking in (dense, keyword, keyword):
+              for rank, doc in enumerate(ranking, start=1):
+                  scores[doc] = scores.get(doc, 0) + 1 / (60 + rank)
+        check: {expr: "len(scores) == 3", fail: "Every document should get a score."}
+        explain: "We count the keyword list twice: for a query with an exact code, keywords deserve more weight."
+      - id: print
+        say: "Print the merged order."
+        append: "\n"
+        show: 'print(sorted(scores, key=scores.get, reverse=True))'
+        check: {stdout: "['E-4402 fix', 'Printer guide', 'E-4417 fix']", fail: "E-4402 fix should come first."}
+
+- slug: lab-metadata-boost
+  title: Filter and boost with metadata
+  topic: metadata-retrieval
+  body:
+    intro: >-
+      You'll remove documents for other departments, give newer policies a boost, and see the
+      current rule move to the top.
+    minutes: 10
+    steps:
+      - id: results
+        say: "Store three results with year, department and score."
+        starter: ""
+        show: |
+          results = [
+              {"text": "WFH is 1 day a week", "year": 2022, "dept": "all", "score": 0.91},
+              {"text": "WFH is 3 days a week", "year": 2024, "dept": "all", "score": 0.88},
+              {"text": "Sales WFH is 2 days", "year": 2024, "dept": "sales", "score": 0.90},
+          ]
+        check: {expr: "len(results) == 3", fail: "results should have 3 entries."}
+      - id: filter
+        say: "Keep only company-wide and engineering documents."
+        append: "\n"
+        show: |
+          kept = [r for r in results if r["dept"] in ("all", "engineering")]
+        check: {expr: "len(kept) == 2", fail: "The sales document should be removed."}
+      - id: boost
+        say: "Add 0.1 per year newer than 2022 and print the winner."
+        append: "\n"
+        show: |
+          best = max(kept, key=lambda r: r["score"] + 0.1 * (r["year"] - 2022))
+          print(best["text"])
+        check: {stdout: "WFH is 3 days a week", fail: "It should print WFH is 3 days a week"}
+        explain: "Filters enforce rules; boosts express preferences."
+
+- slug: lab-reranker
+  title: Rerank the candidates
+  topic: reranking
+  body:
+    intro: >-
+      You'll take candidates from fast retrieval, score each one together with the question, and
+      see the real answer jump to the top.
+    minutes: 10
+    steps:
+      - id: cands
+        say: "Store the question and four candidates in fast-retrieval order."
+        starter: ""
+        show: |
+          question = "can casual leave be carried forward"
+          cands = ["Casual leave is 12 days", "Leave requests go via HR", "Pantry opens at 9", "Casual leave cannot be carried forward"]
+        check: {expr: "cands[-1] == 'Casual leave cannot be carried forward'", fail: "The answer should be last for now."}
+      - id: score
+        say: "Score each candidate by shared words with the question."
+        append: "\n"
+        show: |
+          q = set(question.split())
+          score = lambda c: len(q & set(c.lower().split()))
+        check: {expr: "score('Casual leave cannot be carried forward') == 5", fail: "The answer should share 5 words."}
+      - id: rerank
+        say: "Sort by score and print the new top result."
+        append: "\n"
+        show: 'print(sorted(cands, key=score, reverse=True)[0])'
+        check: {stdout: "Casual leave cannot be carried forward", fail: "The answer should now be first."}
+        explain: "From last to first. Real rerankers use a model, but the idea is the same."
+
+- slug: lab-context-builder
+  title: Build a labelled context
+  topic: context-construction
+  body:
+    intro: >-
+      You'll turn retrieved chunks into a clean context: duplicates removed, each labelled with a
+      number and source, inside a word budget.
+    minutes: 10
+    steps:
+      - id: chunks
+        say: "Store retrieved chunks, including a duplicate."
+        starter: ""
+        show: |
+          chunks = [("Casual leave is 12 days", "s4"), ("Casual leave is 12 days", "s4"), ("No carry forward", "s4"), ("Pantry opens at 9", "office")]
+        check: {expr: "len(chunks) == 4", fail: "chunks should have 4 entries."}
+      - id: build
+        say: "Skip duplicates, stop at 8 words, and label each line."
+        append: "\n"
+        show: |
+          seen, lines, used = set(), [], 0
+          for text, source in chunks:
+              if text in seen:
+                  continue
+              if used + len(text.split()) > 8:
+                  break
+              seen.add(text)
+              used += len(text.split())
+              lines.append(f"[{len(lines) + 1}] ({source}) {text}")
+        check: {expr: "len(lines) == 2", fail: "Two lines fit in 8 words."}
+      - id: print
+        say: "Print the context."
+        append: "\n"
+        show: 'print("\n".join(lines))'
+        check: {stdout: "[2] (s4) No carry forward", fail: "The second line should be [2] (s4) No carry forward"}
+        explain: "Numbered, sourced, no repeats: the model can now cite [1] and [2]."
+
+- slug: lab-grounded-answer
+  title: Ask for grounded, cited answers
+  topic: response-generation
+  body:
+    intro: >-
+      You'll write the answer prompt with its three rules, then check model replies for missing
+      or fake citations before showing them.
+    minutes: 12
+    steps:
+      - id: prompt
+        say: "Build the prompt with rules and numbered sources."
+        starter: "import re\n"
+        show: |
+          sources = ["Casual leave is 12 days a year.", "Unused casual leave cannot be carried forward."]
+          rules = "Answer only from the sources. Cite like [1]. If they don't answer it, reply exactly: I don't know."
+          prompt = rules + "\n" + "\n".join(f"[{i}] {s}" for i, s in enumerate(sources, start=1))
+        check: {expr: "'[2] Unused' in prompt", fail: "Sources should be numbered [1] and [2]."}
+      - id: check
+        say: "Write check(reply): fine if it says I don't know, or every citation is a real source."
+        append: "\n"
+        show: |
+          def check(reply):
+              if reply == "I don't know.":
+                  return "ok"
+              cites = [int(c) for c in re.findall(r"\[(\d+)\]", reply)]
+              return "ok" if cites and all(1 <= c <= len(sources) for c in cites) else "problem"
+        check: {expr: "check(\"I don't know.\") == 'ok'", fail: "I don't know. should be ok."}
+      - id: test
+        say: "Check three replies."
+        append: "\n"
+        show: |
+          print(check("No [2]."), check("Yes, 30 days."), check("See [7]."))
+        check: {stdout: "ok problem problem", fail: "It should print ok problem problem"}
+        explain: "Uncited and fake-cited answers are caught before a user sees them."
+
+- slug: lab-eval-split
+  title: Find out which half failed
+  topic: rag-evaluation
+  body:
+    intro: >-
+      You'll score retrieval and answers separately on a small test set, then label every failure
+      as a retrieval miss or a generation miss.
+    minutes: 12
+    steps:
+      - id: tests
+        say: "Store four test results."
+        starter: ""
+        show: |
+          tests = [
+              {"want": "c4", "got": ["c4", "c1"], "answer_ok": True},
+              {"want": "c2", "got": ["c7", "c2"], "answer_ok": False},
+              {"want": "c5", "got": ["c1", "c3"], "answer_ok": False},
+              {"want": "c6", "got": ["c6", "c2"], "answer_ok": True},
+          ]
+        check: {expr: "len(tests) == 4", fail: "tests should have 4 entries."}
+      - id: hit
+        say: "Compute the retrieval hit rate."
+        append: "\n"
+        show: |
+          found = [t for t in tests if t["want"] in t["got"]]
+          hit_rate = len(found) / len(tests)
+        check: {expr: "hit_rate == 0.75", fail: "hit_rate should be 0.75."}
+      - id: label
+        say: "Label each failure and print the labels."
+        append: "\n"
+        show: |
+          labels = ["retrieval miss" if t["want"] not in t["got"] else "generation miss" for t in tests if not t["answer_ok"]]
+          print(labels)
+        check: {stdout: "['generation miss', 'retrieval miss']", fail: "It should print ['generation miss', 'retrieval miss']"}
+        explain: "One failure needs a better prompt, the other better search. One number couldn't tell you that."
+
+- slug: lab-faithfulness
+  title: Score faithfulness
+  topic: ragas-metrics
+  body:
+    intro: >-
+      You'll split an answer into claims, check each one against the sources, and compute the
+      faithfulness score RAGAS reports.
+    minutes: 10
+    steps:
+      - id: sources
+        say: "Store the sources and an answer with two claims."
+        starter: ""
+        show: |
+          sources = "casual leave is 12 days a year. unused casual leave cannot be carried forward."
+          answer = "Casual leave is 12 days and you can carry 5 days into next year"
+        check: {expr: "'12 days' in sources", fail: "Store sources and answer."}
+      - id: claims
+        say: "Split the answer into claims."
+        append: "\n"
+        show: |
+          claims = [c.strip().lower() for c in answer.split(" and ")]
+        check: {expr: "len(claims) == 2", fail: "There should be 2 claims."}
+      - id: score
+        say: "A claim is supported if all its words longer than 3 letters appear in the sources. Print the score."
+        append: "\n"
+        show: |
+          ok = [all(w in sources for w in c.split() if len(w) > 3) for c in claims]
+          print(sum(ok) / len(claims))
+        check: {stdout: "0.5", fail: "It should print 0.5"}
+        explain: "Half the answer isn't backed by the sources. RAGAS uses an LLM judge for this check."
+
+- slug: lab-one-change
+  title: Optimise one change at a time
+  topic: rag-optimisation
+  body:
+    intro: >-
+      You'll run a series of experiments, keep only the changes that clearly improve the score,
+      and end with a configuration you can explain.
+    minutes: 10
+    steps:
+      - id: exps
+        say: "Store the baseline and four experiments."
+        starter: ""
+        show: |
+          best = 0.78
+          experiments = [("chunk 500", 0.84), ("k 5", 0.85), ("reranker", 0.90), ("short prompt", 0.86)]
+        check: {expr: "best == 0.78 and len(experiments) == 4", fail: "Store best and experiments."}
+      - id: loop
+        say: "Keep a change only if it beats the best by at least 0.02."
+        append: "\n"
+        show: |
+          kept = []
+          for name, score in experiments:
+              if score - best >= 0.0199:
+                  kept.append(name)
+                  best = score
+        check: {expr: "kept == ['chunk 500', 'reranker']", fail: "kept should be ['chunk 500', 'reranker']."}
+      - id: print
+        say: "Print the kept changes and the final score."
+        append: "\n"
+        show: 'print(kept, best)'
+        check: {stdout: "['chunk 500', 'reranker'] 0.9", fail: "It should print ['chunk 500', 'reranker'] 0.9"}
+        explain: "Two changes helped; two were noise. Now you know exactly why the score went up."
+
+- slug: lab-trace
+  title: Trace a request
+  topic: rag-tracing
+  body:
+    intro: >-
+      You'll record how long each step of a RAG request takes and find the bottleneck from the
+      trace.
+    minutes: 10
+    steps:
+      - id: spans
+        say: "Record a trace: one entry per step with its milliseconds."
+        starter: ""
+        show: |
+          trace = [{"step": "embed", "ms": 90}, {"step": "search", "ms": 3400}, {"step": "rerank", "ms": 250}, {"step": "generate", "ms": 700}]
+        check: {expr: "len(trace) == 4", fail: "trace should have 4 steps."}
+      - id: total
+        say: "Total the time."
+        append: "\n"
+        show: |
+          total = sum(s["ms"] for s in trace)
+        check: {expr: "total == 4440", fail: "total should be 4440."}
+      - id: slowest
+        say: "Find the slowest step and its share of the total."
+        append: "\n"
+        show: |
+          slow = max(trace, key=lambda s: s["ms"])
+          print(slow["step"], round(100 * slow["ms"] / total), "%")
+        check: {stdout: "search 77 %", fail: "It should print search 77 %"}
+        explain: "Search is 77% of the time. Fix the index before touching the model."
+
+- slug: lab-mini-rag
+  title: Build a complete mini RAG app
+  topic: build-rag-app
+  body:
+    intro: >-
+      You'll build both halves of a RAG app in plain Python: an ingester that chunks and stores a
+      document, and an answerer that retrieves, cites and admits when it doesn't know.
+    minutes: 20
+    steps:
+      - id: ingest
+        say: "Ingest: split the document into sentences and store each with an ID."
+        starter: ""
+        show: |
+          doc = "Casual leave is 12 days a year. Unused casual leave cannot be carried forward. Sick leave needs a note."
+          store = [{"id": f"policy#{n}", "text": s.strip()} for n, s in enumerate(doc.split(".")) if s.strip()]
+        check: {expr: "len(store) == 3 and store[1]['id'] == 'policy#1'", fail: "store should hold 3 sentences with IDs policy#0 to policy#2."}
+      - id: score
+        say: "Score a chunk by the share of question words it contains."
+        append: "\n"
+        show: |
+          def score(question, text):
+              q = set(question.lower().strip("?").split())
+              return len(q & set(text.lower().split())) / len(q)
+        check: {expr: "score('sick leave?', 'Sick leave needs a note') == 1.0", fail: "Both question words appear, so the score should be 1.0."}
+      - id: answer
+        say: "Answer: take the best chunk, or say I don't know if it scores under 0.5."
+        append: "\n"
+        show: |
+          def answer(question):
+              best = max(store, key=lambda r: score(question, r["text"]))
+              if score(question, best["text"]) < 0.5:
+                  return "I don't know."
+              return f"{best['text']}. [{best['id']}]"
+        check: {expr: "answer('what is the wifi password?') == \"I don't know.\"", fail: "An unrelated question should get I don't know."}
+      - id: ask
+        say: "Ask it a real question."
+        append: "\n"
+        show: 'print(answer("can casual leave be carried forward?"))'
+        check: {stdout: "Unused casual leave cannot be carried forward. [policy#1]", fail: "It should answer with the carry-forward rule and its ID."}
+        explain: "Ingest once, answer many times, always with a source. That's a whole RAG app."

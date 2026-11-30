@@ -1,0 +1,427 @@
+# Extra parts for World 4 (part 1): RAG architecture through hybrid search.
+
+- topic: rag-architecture
+  exercise:
+    prompt: 'Write build_prompt(question, chunks). Join the chunk texts with newlines under the line "Answer using only this:", then add a blank line and "Q: " followed by the question.'
+    starter: |
+      def build_prompt(question, chunks):
+          return "Q: " + question
+    tests: |
+      p = build_prompt("How many casual leaves?", ["Casual leave is 12 days.", "No carry forward."])
+      assert p.startswith("Answer using only this:\n"), "Start with the instruction line."
+      assert "Casual leave is 12 days.\nNo carry forward." in p, "Include every chunk, one per line."
+      assert p.endswith("\n\nQ: How many casual leaves?"), "End with a blank line and the question."
+    solution: |
+      def build_prompt(question, chunks):
+          context = "\n".join(chunks)
+          return f"Answer using only this:\n{context}\n\nQ: {question}"
+
+- topic: document-ingestion
+  try_scene:
+    engine: flow
+    title: Why keep metadata when you load documents?
+    track: [Files, Loader, Text + metadata, Answer]
+    actors:
+      - {id: files, label: Files, icon: folder, x: 10, y: 50}
+      - {id: loader, label: Loader, icon: code, x: 38, y: 50}
+      - {id: store, label: Clean text, icon: doc, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: meta, label: Keep metadata, label_on: "ON · source, page and date kept", label_off: "OFF · plain text only", track: 2, actor: store}
+    steps:
+      - {at: 0, active: [files], notes: {files: "policy.pdf · faq.html · 2023-policy.pdf"}, caption: "Three files: this year's policy, an FAQ page and last year's policy."}
+      - {at: 1, from: files, to: loader, packet: "extract text", tone: ask, caption: "The loader pulls the text out of each format."}
+      - {at: 2, when: meta, from: loader, to: store, packet: "text + source + page + year", tone: good, notes: {store: "policy.pdf p4 · 2024"}, caption: "Each piece keeps where it came from: file, page and year."}
+      - {at: 2, when: "!meta", from: loader, to: store, packet: "text only", tone: bad, notes: {store: "no idea where from"}, caption: "Only the text is kept. Nobody knows which file or year it came from."}
+      - {at: 3, when: meta, from: store, to: out, packet: "12 days (policy.pdf p4, 2024)", tone: good, caption: "The answer cites the current policy and the page. Users can check it."}
+      - {at: 3, when: "!meta", from: store, to: out, packet: "10 days?", tone: bad, caption: "It mixes up last year's rule and can't say where it came from. Keep metadata from the start."}
+  code:
+    file: ingest.py
+    source: |
+      import re
+
+      # Pretend these were read from disk.
+      files = {
+          "policy.pdf": "Page 1\nCasual leave is 12 days.\nPage 2\nSick leave needs a note.",
+          "faq.html": "<h1>FAQ</h1><p>Pantry opens at <b>9</b>.</p>",
+      }
+
+      def load(name, raw):
+          if name.endswith(".html"):
+              text = re.sub(r"<[^>]+>", " ", raw)  # drop the tags
+              return [{"text": " ".join(text.split()), "source": name, "page": 1}]
+          pages = re.split(r"Page \d+\n", raw)[1:]
+          return [{"text": p.strip(), "source": name, "page": i} for i, p in enumerate(pages, start=1)]
+
+      docs = []
+      for name, raw in files.items():
+          docs.extend(load(name, raw))
+
+      for d in docs:
+          print(d)
+    notes:
+      4: ["Two files in different formats.", "Raw file contents, as a loader would read them."]
+      9: ["One loader function, with a branch per format.", "Format-specific extraction."]
+      11: ["Web pages: remove the HTML tags, keep the words.", "Strip markup with a regex (use a real parser in production)."]
+      13: ["PDFs: split into pages so each piece knows its page number.", "Page-level documents."]
+      14: ["Every piece keeps its text, source and page.", "Text plus provenance metadata."]
+      17: ["Load every file into one list of documents.", "Ingestion loop."]
+  exercise:
+    prompt: 'Write load_html(name, html). Remove every HTML tag, collapse the spaces, and return one dict {"text": ..., "source": name}.'
+    starter: |
+      def load_html(name, html):
+          return {"text": html, "source": name}
+    tests: |
+      d = load_html("faq.html", "<h1>FAQ</h1><p>Pantry opens at <b>9</b>.</p>")
+      assert d["source"] == "faq.html", "Keep the source name."
+      assert "<" not in d["text"], "All tags must be removed."
+      assert d["text"] == "FAQ Pantry opens at 9 .", "Words separated by single spaces."
+    solution: |
+      import re
+
+      def load_html(name, html):
+          text = re.sub(r"<[^>]+>", " ", html)
+          return {"text": " ".join(text.split()), "source": name}
+
+- topic: preprocessing
+  try_scene:
+    engine: flow
+    title: What does cleaning change?
+    track: [Raw text, Clean, Chunk, Search]
+    actors:
+      - {id: raw, label: Raw text, icon: doc, x: 10, y: 50}
+      - {id: clean, label: Cleaner, icon: filter, x: 38, y: 50}
+      - {id: chunk, label: Chunks, icon: layers, x: 64, y: 50}
+      - {id: search, label: Search, icon: search, x: 90, y: 50}
+    switches:
+      - {id: clean, label: Cleaning, label_on: "ON · strip headers, fix hyphens", label_off: "OFF · use the raw text", track: 1, actor: clean}
+    steps:
+      - {at: 0, active: [raw], notes: {raw: "'Page 4 of 12 · ACME HR · can- not'"}, caption: "Extracted PDF text has a header and page number on every page, and words broken by hyphens."}
+      - {at: 1, when: clean, from: raw, to: clean, packet: "remove headers · fix 'can- not'", tone: good, caption: "The cleaner removes repeated headers and page numbers and rejoins broken words."}
+      - {at: 1, when: "!clean", from: raw, to: chunk, packet: "raw text", tone: bad, caption: "No cleaning: the noise goes straight into the chunks."}
+      - {at: 2, when: clean, from: clean, to: chunk, packet: "meaningful chunks", tone: good, notes: {chunk: "only policy text"}, caption: "Every chunk is now pure policy text."}
+      - {at: 2, when: "!clean", active: [chunk], tone: bad, notes: {chunk: "30% headers and page numbers"}, caption: "A third of each chunk is repeated headers."}
+      - {at: 3, when: clean, from: chunk, to: search, packet: "'cannot carry forward' found", tone: good, caption: "A search for 'cannot carry forward' finds the rule."}
+      - {at: 3, when: "!clean", from: chunk, to: search, packet: "'can- not' doesn't match", tone: bad, caption: "The broken word doesn't match, and every chunk looks alike because of the headers. Clean before chunking."}
+
+- topic: chunking-strategies
+  try_scene:
+    engine: flow
+    title: Where should a chunk end?
+    track: [Document, Splitter, Chunks, Answer]
+    actors:
+      - {id: doc, label: Document, icon: doc, x: 10, y: 50}
+      - {id: split, label: Splitter, icon: code, x: 38, y: 50}
+      - {id: chunks, label: Chunks, icon: layers, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: sent, label: Split on sentences, label_on: "ON · never cut mid-sentence", label_off: "OFF · every 30 characters", track: 1, actor: split}
+    steps:
+      - {at: 0, active: [doc], notes: {doc: "'Leave is 12 days. It cannot be carried forward.'"}, caption: "The policy has two sentences that belong together."}
+      - {at: 1, when: sent, from: doc, to: split, packet: "split at '. '", tone: good, caption: "The splitter cuts only at sentence ends."}
+      - {at: 1, when: "!sent", from: doc, to: split, packet: "cut every 30 chars", tone: bad, caption: "A fixed-size splitter cuts every 30 characters, wherever that lands."}
+      - {at: 2, when: sent, from: split, to: chunks, packet: "whole sentences", tone: good, notes: {chunks: "'It cannot be carried forward.'"}, caption: "Each chunk is a complete thought."}
+      - {at: 2, when: "!sent", from: split, to: chunks, packet: "'…It cannot be car' | 'ried forward…'", tone: bad, notes: {chunks: "words cut in half"}, caption: "A chunk ends in the middle of 'carried'."}
+      - {at: 3, when: sent, from: chunks, to: out, packet: "No, it can't be carried forward.", tone: good, caption: "The full rule is retrieved and answered correctly."}
+      - {at: 3, when: "!sent", from: chunks, to: out, packet: "unclear", tone: bad, caption: "Neither half matches the question well. Respect the structure of the text when you chunk."}
+  exercise:
+    prompt: 'Write by_sentence(text, size). Split text into sentences (they end with ". "), then join neighbouring sentences into chunks of at most size characters, without ever cutting a sentence.'
+    starter: |
+      def by_sentence(text, size):
+          return [text[i:i + size] for i in range(0, len(text), size)]
+    tests: |
+      doc = "Leave is 12 days. It cannot be carried forward. Sick leave needs a note."
+      out = by_sentence(doc, 50)
+      assert out == ["Leave is 12 days. It cannot be carried forward.", "Sick leave needs a note."], "Two chunks of whole sentences."
+      assert by_sentence(doc, 500) == [doc], "Everything fits in one chunk."
+    solution: |
+      def by_sentence(text, size):
+          sentences = [s if s.endswith(".") else s + "." for s in text.split(". ")]
+          chunks, cur = [], ""
+          for s in sentences:
+              if cur and len(cur) + 1 + len(s) > size:
+                  chunks.append(cur)
+                  cur = s
+              else:
+                  cur = (cur + " " + s).strip()
+          if cur:
+              chunks.append(cur)
+          return chunks
+
+- topic: chunk-size-overlap
+  exercise:
+    prompt: 'Write chunk(text, size, overlap). Return pieces of size characters where each new piece starts overlap characters before the previous one ended. Raise ValueError if overlap is not smaller than size.'
+    starter: |
+      def chunk(text, size, overlap):
+          return [text[i:i + size] for i in range(0, len(text), size)]
+    tests: |
+      assert chunk("abcdefghij", 4, 1) == ["abcd", "defg", "ghij", "j"], "Each piece starts 1 character back."
+      assert chunk("abcdefgh", 4, 0) == ["abcd", "efgh"], "No overlap: plain pieces."
+      try:
+          chunk("abc", 3, 3)
+          assert False, "overlap >= size must raise ValueError."
+      except ValueError:
+          pass
+    solution: |
+      def chunk(text, size, overlap):
+          if overlap >= size:
+              raise ValueError("overlap must be smaller than size")
+          out, start = [], 0
+          while start < len(text):
+              out.append(text[start:start + size])
+              start += size - overlap
+          return out
+
+- topic: embedding-generation
+  try_scene:
+    engine: flow
+    title: Why batch and cache embeddings?
+    track: [Chunks, Batcher, Embedding API, Store]
+    actors:
+      - {id: chunks, label: 10,000 chunks, icon: layers, x: 10, y: 50}
+      - {id: batch, label: Batch + cache, icon: box, x: 38, y: 50}
+      - {id: api, label: Embedding API, icon: cloud, x: 64, y: 50}
+      - {id: db, label: Store, icon: db, x: 90, y: 50}
+    switches:
+      - {id: batch, label: Batching and cache, label_on: "ON · 100 per call, skip unchanged", label_off: "OFF · one call per chunk, every time", track: 1, actor: batch}
+    steps:
+      - {at: 0, active: [chunks], notes: {chunks: "9,800 unchanged since yesterday"}, caption: "You re-run ingestion. Only 200 of 10,000 chunks actually changed."}
+      - {at: 1, when: batch, from: chunks, to: batch, packet: "hash each chunk", tone: good, notes: {batch: "200 new · 9,800 cached"}, caption: "A hash of each chunk's text shows which ones are already embedded."}
+      - {at: 1, when: "!batch", from: chunks, to: api, packet: "10,000 separate calls", tone: bad, caption: "Without batching or a cache, every chunk is sent again, one call each."}
+      - {at: 2, when: batch, from: batch, to: api, packet: "2 calls of 100", tone: good, notes: {api: "2 requests"}, caption: "Only the 200 new chunks are sent, 100 per request."}
+      - {at: 2, when: "!batch", active: [api], tone: bad, notes: {api: "rate limited"}, caption: "10,000 requests hit the API's rate limit, and some fail."}
+      - {at: 3, when: batch, from: api, to: db, packet: "done in 3 s · ₹2", tone: good, caption: "Done in seconds, for almost nothing."}
+      - {at: 3, when: "!batch", from: api, to: db, packet: "40 min · ₹100 · gaps", tone: bad, caption: "Slow, 50× the cost, and with missing chunks. Batch, retry and cache."}
+  exercise:
+    prompt: 'Write to_embed(chunks, cache, size). cache is a set of texts already embedded. Skip chunks in cache, then split the remaining ones into lists of at most size items. Return the list of batches.'
+    starter: |
+      def to_embed(chunks, cache, size):
+          return [chunks]
+    tests: |
+      chunks = ["a", "b", "c", "d", "e"]
+      assert to_embed(chunks, {"b", "d"}, 2) == [["a", "c"], ["e"]], "Skip cached chunks, then batch by 2."
+      assert to_embed(chunks, set(chunks), 2) == [], "Nothing to embed means no batches."
+      assert to_embed(chunks, set(), 5) == [chunks], "All five fit in one batch."
+    solution: |
+      def to_embed(chunks, cache, size):
+          todo = [c for c in chunks if c not in cache]
+          return [todo[i:i + size] for i in range(0, len(todo), size)]
+
+- topic: vector-storage
+  try_scene:
+    engine: flow
+    title: Why give chunks stable IDs?
+    track: [Re-ingest, IDs, Store, Search]
+    actors:
+      - {id: ingest, label: Re-ingest, icon: folder, x: 10, y: 50}
+      - {id: ids, label: Chunk IDs, icon: list, x: 38, y: 50}
+      - {id: db, label: Vector store, icon: db, x: 64, y: 50}
+      - {id: out, label: Search, icon: search, x: 90, y: 50}
+    switches:
+      - {id: stable, label: Stable IDs, label_on: "ON · id = file + chunk number", label_off: "OFF · a new random ID each run", track: 1, actor: ids}
+    steps:
+      - {at: 0, active: [ingest], notes: {ingest: "policy.pdf updated"}, caption: "The leave policy changed from 12 to 14 days, so you ingest it again."}
+      - {at: 1, when: stable, from: ingest, to: ids, packet: "policy.pdf#4", tone: good, caption: "The chunk gets the same ID as last time: file name plus chunk number."}
+      - {at: 1, when: "!stable", from: ingest, to: ids, packet: "a8f3… (new)", tone: bad, caption: "A random ID is created, different from last time."}
+      - {at: 2, when: stable, from: ids, to: db, packet: "upsert policy.pdf#4", tone: good, notes: {db: "replaced: 14 days"}, caption: "Same ID, so the new version replaces the old one."}
+      - {at: 2, when: "!stable", from: ids, to: db, packet: "insert a8f3…", tone: bad, notes: {db: "12 days AND 14 days"}, caption: "A new ID, so both versions are now stored side by side."}
+      - {at: 3, when: stable, from: db, to: out, packet: "14 days", tone: good, caption: "Search returns only the current rule."}
+      - {at: 3, when: "!stable", from: db, to: out, packet: "12 days?", tone: bad, caption: "The old rule can still come back. Stable IDs make updates replace, not duplicate."}
+  code:
+    file: store.py
+    source: |
+      import hashlib
+
+      store = {}
+
+      def chunk_id(source, n):
+          return f"{source}#{n}"
+
+      def save(source, chunks):
+          for n, text in enumerate(chunks):
+              store[chunk_id(source, n)] = {
+                  "text": text,
+                  "vector": [len(text) / 100],  # stand-in for a real embedding
+                  "source": source,
+                  "hash": hashlib.sha256(text.encode()).hexdigest()[:8],
+              }
+
+      save("policy.pdf", ["Casual leave is 12 days", "Sick leave needs a note"])
+      save("policy.pdf", ["Casual leave is 14 days", "Sick leave needs a note"])
+      print(len(store), "records")
+      print(store["policy.pdf#0"]["text"])
+    notes:
+      3: ["The store: one entry per chunk ID.", "Key-value store keyed by chunk id."]
+      5: ["A stable ID: the file name plus the chunk's position.", "Deterministic id from source and index."]
+      10: ["Saving with the same ID replaces the old entry.", "Upsert semantics."]
+      14: ["A short hash of the text shows whether it changed.", "Content hash for change detection."]
+      17: ["The policy is saved, then saved again after an update.", "Re-ingestion."]
+      19: ["Still 2 records, not 4: no duplicates.", "Idempotent ingestion."]
+  exercise:
+    prompt: 'Write save(store, source, chunks). For each chunk, store {"text": chunk, "source": source} under the ID "<source>#<n>", where n counts from 0. Saving the same source again must replace, not duplicate.'
+    starter: |
+      import uuid
+
+      def save(store, source, chunks):
+          for text in chunks:
+              store[str(uuid.uuid4())] = {"text": text, "source": source}
+    tests: |
+      s = {}
+      save(s, "policy.pdf", ["12 days", "needs a note"])
+      save(s, "policy.pdf", ["14 days", "needs a note"])
+      assert len(s) == 2, "Re-saving must replace, so there are still 2 records."
+      assert s["policy.pdf#0"]["text"] == "14 days", "Chunk 0 holds the new text."
+      assert s["policy.pdf#1"]["source"] == "policy.pdf", "Keep the source."
+    solution: |
+      def save(store, source, chunks):
+          for n, text in enumerate(chunks):
+              store[f"{source}#{n}"] = {"text": text, "source": source}
+
+- topic: dense-retrieval
+  try_scene:
+    engine: flow
+    title: Where does dense retrieval struggle?
+    track: [Query, Embed, Compare, Result]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: emb, label: Embedder, icon: spark, x: 38, y: 50}
+      - {id: db, label: Chunks, icon: db, x: 64, y: 50}
+      - {id: out, label: Top result, icon: doc, x: 90, y: 50}
+    switches:
+      - {id: words, label: Query in plain words, label_on: "ON · 'my leave balance'", label_off: "OFF · exact code 'E-4402'", track: 0, actor: q}
+    steps:
+      - {at: 0, when: words, active: [q], tone: good, notes: {q: "'how much time off do I have?'"}, caption: "The user describes what they want in their own words."}
+      - {at: 0, when: "!words", active: [q], tone: bad, notes: {q: "'error E-4402'"}, caption: "The user searches for an exact error code."}
+      - {at: 1, from: q, to: emb, packet: "query vector", tone: ask, caption: "The query is embedded into a vector."}
+      - {at: 2, when: words, from: emb, to: db, packet: "closest meaning", tone: good, notes: {db: "'leave balance' 0.89"}, caption: "'time off' and 'leave balance' mean the same thing, so they're close."}
+      - {at: 2, when: "!words", from: emb, to: db, packet: "closest meaning", tone: bad, notes: {db: "E-4417 0.93 · E-4402 0.92"}, caption: "To an embedding, E-4402 and E-4417 look almost identical: both are 'some error code'."}
+      - {at: 3, when: words, from: db, to: out, packet: "Leave balance page", tone: good, caption: "Dense retrieval shines when people use different words."}
+      - {at: 3, when: "!words", from: db, to: out, packet: "E-4417 fix (wrong)", tone: bad, caption: "The wrong error code comes first. Exact terms need keyword search too."}
+  code:
+    file: dense.py
+    source: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      # Made-up embeddings: [time-off, errors, printers]
+      chunks = {
+          "Check your leave balance in the HR portal": [0.9, 0.0, 0.1],
+          "Fix for error E-4417": [0.0, 0.95, 0.2],
+          "Fix for error E-4402": [0.0, 0.94, 0.25],
+      }
+
+      def retrieve(query_vec, k=2):
+          ranked = sorted(chunks, key=lambda c: cosine(query_vec, chunks[c]), reverse=True)
+          return [(round(cosine(query_vec, chunks[c]), 3), c) for c in ranked[:k]]
+
+      print(retrieve([0.85, 0.05, 0.1]))   # "how much time off do I have?"
+      print(retrieve([0.0, 0.95, 0.2]))    # "error E-4402"
+    notes:
+      7: ["Each chunk has an embedding. Here: time-off, errors and printers.", "Toy embedding space."]
+      14: ["Rank chunks by similarity to the query.", "Dense top-k retrieval."]
+      18: ["Different words, same meaning: it works.", "Paraphrase robustness."]
+      19: ["The two error codes look alike, so the wrong one can win.", "Weakness on exact identifiers."]
+  exercise:
+    prompt: 'Write retrieve(query_vec, chunks, k, min_score). Return the k chunk texts most similar to query_vec, best first, but leave out any with cosine similarity below min_score. A cosine(a, b) helper is provided.'
+    starter: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      def retrieve(query_vec, chunks, k, min_score):
+          return list(chunks)[:k]
+    tests: |
+      chunks = {"leave": [0.9, 0.1], "error": [0.1, 0.9], "mixed": [0.6, 0.6]}
+      assert retrieve([1.0, 0.0], chunks, 2, 0.0) == ["leave", "mixed"], "Best two, best first."
+      assert retrieve([1.0, 0.0], chunks, 3, 0.5) == ["leave", "mixed"], "Drop scores below 0.5."
+      assert retrieve([1.0, 0.0], chunks, 3, 0.999) == [], "Nothing passes a very high bar."
+    solution: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      def retrieve(query_vec, chunks, k, min_score):
+          scored = [(cosine(query_vec, v), text) for text, v in chunks.items()]
+          kept = [t for s, t in sorted(scored, reverse=True) if s >= min_score]
+          return kept[:k]
+
+- topic: sparse-retrieval-bm25
+  try_scene:
+    engine: flow
+    title: Why do rare words count more?
+    track: [Query, Score words, Rank]
+    actors:
+      - {id: q, label: Query, icon: search, x: 12, y: 50}
+      - {id: bm25, label: BM25, icon: list, x: 48, y: 50}
+      - {id: out, label: Top result, icon: doc, x: 86, y: 50}
+    switches:
+      - {id: idf, label: Rare-word weighting, label_on: "ON · rare words count more (IDF)", label_off: "OFF · every word counts the same", track: 1, actor: bm25}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'error E-4402 printer'"}, caption: "The query has a common word ('error'), a rare one ('E-4402') and 'printer'."}
+      - {at: 1, when: idf, from: q, to: bm25, packet: "E-4402 rare → weight 1.7", tone: good, notes: {bm25: "error 1.0 · E-4402 1.7"}, caption: "'error' is in many documents, so it barely helps. 'E-4402' is in one, so it counts much more."}
+      - {at: 1, when: "!idf", from: q, to: bm25, packet: "every word = 1", tone: bad, notes: {bm25: "all equal"}, caption: "Without weighting, 'error' counts as much as 'E-4402'."}
+      - {at: 2, when: idf, from: bm25, to: out, packet: "E-4402 fix", tone: good, caption: "The document with the exact rare code wins."}
+      - {at: 2, when: "!idf", from: bm25, to: out, packet: "tie: E-4417 or E-4402?", tone: bad, caption: "Any 'error … fix' page ties with the right one. Rare words are what make keyword search precise."}
+  exercise:
+    prompt: 'Write idf(word, docs). Count n, the documents (strings) that contain word as a whole word (case-insensitive). Return math.log((len(docs) + 1) / (n + 1)) + 1, rounded to 2 decimal places.'
+    starter: |
+      import math
+
+      def idf(word, docs):
+          return 1.0
+    tests: |
+      docs = ["error E-4417 fix", "error E-4402 fix", "printer setup guide"]
+      assert idf("error", docs) == 1.29, "'error' appears in 2 of 3 documents."
+      assert idf("e-4402", docs) == 1.69, "A rare word scores higher."
+      assert idf("banana", docs) == 2.39, "A word in no document scores highest."
+    solution: |
+      import math
+
+      def idf(word, docs):
+          n = sum(1 for d in docs if word.lower() in d.lower().split())
+          return round(math.log((len(docs) + 1) / (n + 1)) + 1, 2)
+
+- topic: hybrid-search
+  try_scene:
+    engine: flow
+    title: Why combine two searches?
+    track: [Query, Dense, Keyword, Merged]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: dense, label: Dense, icon: spark, x: 44, y: 24}
+      - {id: kw, label: Keyword (BM25), icon: list, x: 44, y: 76}
+      - {id: out, label: Merged results, icon: layers, x: 86, y: 50}
+    switches:
+      - {id: kw, label: Keyword search, label_on: "ON · merge both rankings", label_off: "OFF · dense only", track: 2, actor: kw}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'printer error E-4402'"}, caption: "The query mixes meaning ('printer error') and an exact code ('E-4402')."}
+      - {at: 1, from: q, to: dense, packet: "1. E-4417 fix · 2. Printer guide · 3. E-4402 fix", tone: ask, caption: "Dense search understands 'printer error' but mixes up the codes: E-4402 is only third."}
+      - {at: 2, when: kw, from: q, to: kw, packet: "1. E-4402 fix · 2. E-4417 fix", tone: good, caption: "Keyword search nails the exact code: E-4402 first."}
+      - {at: 2, when: "!kw", active: [dense], tone: bad, notes: {dense: "only ranking used"}, caption: "With dense only, there's nothing to correct its mistake."}
+      - {at: 3, when: kw, from: kw, to: out, packet: "1. E-4402 fix", tone: good, caption: "Reciprocal rank fusion merges both lists. E-4402 is high in both, so it ends up first."}
+      - {at: 3, when: "!kw", from: dense, to: out, packet: "1. E-4417 fix (wrong)", tone: bad, caption: "The wrong fix is first. Hybrid search gets meaning and exact words."}
+  exercise:
+    prompt: 'Write rrf(rankings, k=60). rankings is a list of ranked lists of document names. Give each document the sum of 1 / (k + rank) over every list it appears in (rank starts at 1), and return the names sorted by that score, highest first.'
+    starter: |
+      def rrf(rankings, k=60):
+          return rankings[0]
+    tests: |
+      dense = ["E-4417", "Printer guide", "E-4402"]
+      keyword = ["E-4402", "E-4417", "Printer guide"]
+      assert rrf([dense, keyword]) == ["E-4417", "E-4402", "Printer guide"], "Merge two rankings."
+      assert rrf([dense, keyword, keyword])[0] == "E-4402", "Counting keyword twice puts E-4402 first."
+      assert rrf([["a"], ["b"]], k=1) in (["a", "b"], ["b", "a"]), "Single-item lists tie."
+    solution: |
+      def rrf(rankings, k=60):
+          scores = {}
+          for ranking in rankings:
+              for rank, doc in enumerate(ranking, start=1):
+                  scores[doc] = scores.get(doc, 0) + 1 / (k + rank)
+          return sorted(scores, key=scores.get, reverse=True)

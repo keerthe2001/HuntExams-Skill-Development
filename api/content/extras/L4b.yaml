@@ -1,0 +1,589 @@
+# Extra parts for World 4 (part 2): metadata retrieval through a complete RAG app.
+
+- topic: metadata-retrieval
+  try_scene:
+    engine: flow
+    title: Why prefer recent documents?
+    track: [Query, Retrieve, Boost, Answer]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: ret, label: Retriever, icon: db, x: 38, y: 50}
+      - {id: boost, label: Recency boost, icon: clock, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: boost, label: Recency boost, label_on: "ON · newer policies score higher", label_off: "OFF · similarity only", track: 2, actor: boost}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'work from home days?'"}, caption: "Someone asks about work-from-home days. The policy changed in 2024."}
+      - {at: 1, from: q, to: ret, packet: "2022: 0.91 · 2024: 0.88", tone: ask, notes: {ret: "old policy scores slightly higher"}, caption: "Both versions match. The old 2022 one happens to score a little higher."}
+      - {at: 2, when: boost, from: ret, to: boost, packet: "+0.1 for 2024", tone: good, notes: {boost: "2024: 0.98 · 2022: 0.91"}, caption: "A recency boost adds a bonus for newer documents. The 2024 policy moves to the top."}
+      - {at: 2, when: "!boost", active: [ret], tone: bad, caption: "Without metadata, similarity alone decides."}
+      - {at: 3, when: boost, from: boost, to: out, packet: "3 days a week (2024)", tone: good, caption: "The current rule is answered."}
+      - {at: 3, when: "!boost", from: ret, to: out, packet: "1 day a week (2022)", tone: bad, caption: "An outdated rule is answered with confidence. Use metadata to keep answers correct and fresh."}
+  code:
+    file: boost.py
+    source: |
+      results = [
+          {"text": "WFH is 1 day a week", "year": 2022, "dept": "all", "score": 0.91},
+          {"text": "WFH is 3 days a week", "year": 2024, "dept": "all", "score": 0.88},
+          {"text": "Sales WFH is 2 days", "year": 2024, "dept": "sales", "score": 0.90},
+      ]
+
+      def rank(results, dept, this_year=2024):
+          kept = [r for r in results if r["dept"] in ("all", dept)]        # hard filter
+          for r in kept:
+              age = this_year - r["year"]
+              r["final"] = round(r["score"] + 0.1 * max(0, 2 - age), 2)  # soft boost
+          return sorted(kept, key=lambda r: r["final"], reverse=True)
+
+      for r in rank(results, dept="engineering"):
+          print(r["final"], r["text"])
+    notes:
+      1: ["Each result has its similarity score and metadata.", "Retrieved candidates with metadata."]
+      7: ["Rank using the user's department and today's year.", "Metadata-aware re-scoring."]
+      8: ["Filter: remove documents for other departments.", "Hard constraint as a filter."]
+      11: ["Boost: newer documents get up to +0.2.", "Soft preference as an additive boost."]
+      14: ["An engineer gets the 2024 company-wide rule first.", "Correct and fresh."]
+  exercise:
+    prompt: 'Write boosted(results, this_year). For each result add 0.1 for every year it is newer than (this_year - 2), at most +0.2, to its "score". Return the texts sorted by the new score, highest first.'
+    starter: |
+      def boosted(results, this_year):
+          return [r["text"] for r in sorted(results, key=lambda r: r["score"], reverse=True)]
+    tests: |
+      rows = [{"text": "old", "year": 2022, "score": 0.91}, {"text": "new", "year": 2024, "score": 0.88}, {"text": "mid", "year": 2023, "score": 0.8}]
+      assert boosted(rows, 2024) == ["new", "old", "mid"], "2024 gets +0.2, 2023 +0.1, 2022 +0."
+      assert boosted([{"text": "a", "year": 2010, "score": 0.5}], 2024) == ["a"], "Old documents get no negative boost."
+    solution: |
+      def boosted(results, this_year):
+          def final(r):
+              newer = r["year"] - (this_year - 2)
+              return r["score"] + 0.1 * min(2, max(0, newer))
+          return [r["text"] for r in sorted(results, key=final, reverse=True)]
+
+- topic: reranking
+  try_scene:
+    engine: flow
+    title: What does a reranker fix?
+    track: [Retrieve 20, Rerank, Top 3, Answer]
+    actors:
+      - {id: ret, label: Fast retrieval, icon: bolt, x: 10, y: 50}
+      - {id: rr, label: Reranker, icon: brain, x: 38, y: 50}
+      - {id: top, label: Top 3, icon: list, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: rr, label: Reranker, label_on: "ON · reads question + chunk together", label_off: "OFF · keep the fast order", track: 1, actor: rr}
+    steps:
+      - {at: 0, active: [ret], notes: {ret: "right chunk is #7 of 20"}, caption: "Fast retrieval returns 20 candidates. The chunk that answers the question is only 7th."}
+      - {at: 1, when: rr, from: ret, to: rr, packet: "score 20 pairs", tone: good, notes: {rr: "right chunk 0.97"}, caption: "The reranker reads the question and each candidate together, and scores how well it answers."}
+      - {at: 1, when: "!rr", from: ret, to: top, packet: "first 3 as they are", tone: bad, caption: "No reranker: just take the first 3 in fast order."}
+      - {at: 2, when: rr, from: rr, to: top, packet: "#7 → #1", tone: good, notes: {top: "the answer is first"}, caption: "The right chunk jumps from 7th to 1st."}
+      - {at: 2, when: "!rr", active: [top], tone: bad, notes: {top: "answer not included"}, caption: "The right chunk isn't in the top 3 at all."}
+      - {at: 3, when: rr, from: top, to: out, packet: "correct, cited answer", tone: good, caption: "Better context, better answer. Rerank a few dozen, keep a few."}
+      - {at: 3, when: "!rr", from: top, to: out, packet: "partial answer", tone: bad, caption: "The model only sees near-misses and gives a partial answer."}
+  code:
+    file: rerank.py
+    source: |
+      question = "can I carry forward casual leave"
+
+      # 5 candidates from fast retrieval, in the order it returned them.
+      candidates = [
+          "Casual leave is 12 days a year",
+          "Leave requests go through the HR portal",
+          "Sick leave needs a doctor's note",
+          "Unused casual leave cannot be carried forward",
+          "Earned leave can be carried forward up to 30 days",
+      ]
+
+      def rerank_score(question, text):
+          # Stand-in for a cross-encoder: reward shared words, extra for key phrases.
+          q = set(question.lower().split())
+          t = set(text.lower().split())
+          bonus = 2 if "carried forward" in text.lower() and "casual" in text.lower() else 0
+          return len(q & t) + bonus
+
+      ranked = sorted(candidates, key=lambda c: rerank_score(question, c), reverse=True)
+      for c in ranked[:3]:
+          print(rerank_score(question, c), c)
+    notes:
+      4: ["Candidates in the order fast retrieval found them. The answer is 4th.", "First-stage results."]
+      12: ["The reranker scores the question and one candidate together.", "Cross-encoder style pair scoring (toy)."]
+      16: ["A bonus when a candidate really answers the question.", "Stand-in for learned relevance."]
+      19: ["Sort by the new scores and keep the top 3.", "Second-stage ranking."]
+  exercise:
+    prompt: 'Write rerank(question, candidates, k). Score each candidate by the number of distinct lowercase words it shares with the question, sort highest first (keep the original order for ties), and return the top k.'
+    starter: |
+      def rerank(question, candidates, k):
+          return candidates[:k]
+    tests: |
+      cands = ["Leave requests go via HR", "Pantry opens at 9", "Casual leave cannot be carried forward"]
+      out = rerank("can casual leave be carried forward", cands, 2)
+      assert out[0] == "Casual leave cannot be carried forward", "The best match comes first."
+      assert out[1] == "Leave requests go via HR", "Then the next best."
+      assert rerank("pantry", cands, 1) == ["Pantry opens at 9"], "Return only k."
+    solution: |
+      def rerank(question, candidates, k):
+          q = set(question.lower().split())
+          score = lambda c: len(q & set(c.lower().split()))
+          return sorted(candidates, key=score, reverse=True)[:k]
+
+- topic: context-construction
+  try_scene:
+    engine: flow
+    title: Why label and de-duplicate chunks?
+    track: [Chunks, Build context, Prompt, Answer]
+    actors:
+      - {id: chunks, label: Retrieved, icon: layers, x: 10, y: 50}
+      - {id: build, label: Context builder, icon: code, x: 38, y: 50}
+      - {id: prompt, label: Prompt, icon: doc, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: tidy, label: Label and de-duplicate, label_on: "ON · [1] (source) text, no repeats", label_off: "OFF · paste chunks as they come", track: 1, actor: build}
+    steps:
+      - {at: 0, active: [chunks], notes: {chunks: "5 chunks · 2 are the same"}, caption: "Retrieval returned 5 chunks. Two are identical copies from different pages."}
+      - {at: 1, when: tidy, from: chunks, to: build, packet: "remove repeats · add [n] (source)", tone: good, notes: {build: "4 unique, numbered"}, caption: "The builder removes the duplicate and labels each chunk with a number and its source."}
+      - {at: 1, when: "!tidy", from: chunks, to: build, packet: "paste all 5", tone: bad, notes: {build: "duplicate wastes space"}, caption: "Without tidying, the duplicate takes up space and nothing says where text came from."}
+      - {at: 2, when: tidy, from: build, to: prompt, packet: "[1] (policy s4) Casual leave…", tone: good, caption: "The best chunk goes first, inside the budget."}
+      - {at: 2, when: "!tidy", from: build, to: prompt, packet: "unlabelled text", tone: bad, caption: "The prompt is a wall of unlabelled text."}
+      - {at: 3, when: tidy, from: prompt, to: out, packet: "12 days [1]", tone: good, caption: "The model can cite [1]. Users can check the source."}
+      - {at: 3, when: "!tidy", from: prompt, to: out, packet: "12 days (no source)", tone: bad, caption: "The answer can't be checked. Labels are what make citations possible."}
+  exercise:
+    prompt: 'Write build_context(chunks, budget). chunks is a list of (text, source). Skip exact duplicate texts, stop when the next chunk''s words would go over budget, and return lines like "[1] (s4) Casual leave is 12 days", numbered 1, 2, 3… in the order kept, joined with newlines.'
+    starter: |
+      def build_context(chunks, budget):
+          return "\n".join(text for text, source in chunks)
+    tests: |
+      chunks = [("Casual leave is 12 days", "s4"), ("Casual leave is 12 days", "s4"), ("No carry forward", "s4"), ("Pantry opens at 9", "office")]
+      assert build_context(chunks, 8) == "[1] (s4) Casual leave is 12 days\n[2] (s4) No carry forward", "Skip the duplicate and stop at the budget."
+      assert build_context(chunks, 100).count("\n") == 2, "Three unique chunks when the budget is large."
+    solution: |
+      def build_context(chunks, budget):
+          seen, lines, used = set(), [], 0
+          for text, source in chunks:
+              if text in seen:
+                  continue
+              cost = len(text.split())
+              if used + cost > budget:
+                  break
+              seen.add(text)
+              used += cost
+              lines.append(f"[{len(lines) + 1}] ({source}) {text}")
+          return "\n".join(lines)
+
+- topic: response-generation
+  code:
+    file: answer_prompt.py
+    source: |
+      import re
+
+      RULES = (
+          "Answer only from the sources below.\n"
+          "Cite sources like [1].\n"
+          "If the sources don't contain the answer, reply exactly: I don't know."
+      )
+
+      def make_prompt(question, sources):
+          numbered = "\n".join(f"[{i}] {s}" for i, s in enumerate(sources, start=1))
+          return f"{RULES}\n\nSources:\n{numbered}\n\nQuestion: {question}"
+
+      def check_reply(reply, n_sources):
+          if reply.strip() == "I don't know.":
+              return "ok: admitted it doesn't know"
+          cites = [int(c) for c in re.findall(r"\[(\d+)\]", reply)]
+          if not cites:
+              return "problem: no citation"
+          if any(c < 1 or c > n_sources for c in cites):
+              return "problem: cites a source that doesn't exist"
+          return "ok"
+
+      sources = ["Casual leave is 12 days a year.", "Unused casual leave cannot be carried forward."]
+      print(make_prompt("Can I carry leave forward?", sources))
+      print(check_reply("No, it can't be carried forward [2].", 2))
+      print(check_reply("Yes, up to 30 days.", 2))
+      print(check_reply("See [5].", 2))
+    notes:
+      3: ["Three rules: only use sources, cite them, admit when you don't know.", "Grounding instructions in the system prompt."]
+      9: ["Number each source so the model can cite it.", "Numbered context for citations."]
+      13: ["Check the model's reply before showing it.", "Post-generation validation."]
+      14: ["'I don't know' is a good answer when the sources don't help.", "Honest refusal path."]
+      16: ["Find every [n] in the reply.", "Extract citation markers."]
+      19: ["A citation to a source that doesn't exist is a red flag.", "Hallucinated citation."]
+      25: ["Cites source 2: fine.", "Valid grounded answer."]
+      26: ["No citation: probably made up.", "Ungrounded answer."]
+  exercise:
+    prompt: 'Write check_reply(reply, n_sources). Return "ok" if the reply is exactly "I don''t know." or if it contains at least one citation like [2] and every citation number is between 1 and n_sources. Otherwise return "problem".'
+    starter: |
+      def check_reply(reply, n_sources):
+          return "ok"
+    tests: |
+      assert check_reply("No, it can't [2].", 2) == "ok", "A valid citation is ok."
+      assert check_reply("I don't know.", 2) == "ok", "Admitting it doesn't know is ok."
+      assert check_reply("Yes, 30 days.", 2) == "problem", "No citation is a problem."
+      assert check_reply("See [1] and [5].", 2) == "problem", "Citing a source that doesn't exist is a problem."
+    solution: |
+      import re
+
+      def check_reply(reply, n_sources):
+          if reply.strip() == "I don't know.":
+              return "ok"
+          cites = [int(c) for c in re.findall(r"\[(\d+)\]", reply)]
+          if cites and all(1 <= c <= n_sources for c in cites):
+              return "ok"
+          return "problem"
+
+- topic: rag-evaluation
+  try_scene:
+    engine: flow
+    title: Is it retrieval or generation that failed?
+    track: [Test question, Retrieval check, Answer check, Diagnosis]
+    actors:
+      - {id: q, label: Test set, icon: list, x: 10, y: 50}
+      - {id: ret, label: Retrieval check, icon: search, x: 38, y: 50}
+      - {id: gen, label: Answer check, icon: chat, x: 64, y: 50}
+      - {id: dx, label: Diagnosis, icon: gauge, x: 90, y: 50}
+    switches:
+      - {id: split, label: Score separately, label_on: "ON · retrieval and answer scored apart", label_off: "OFF · one overall score", track: 1, actor: ret}
+    steps:
+      - {at: 0, active: [q], notes: {q: "50 questions with answers"}, caption: "You have 50 test questions, each with the right chunk and the right answer."}
+      - {at: 1, when: split, from: q, to: ret, packet: "right chunk in top 3?", tone: good, notes: {ret: "hit rate 94%"}, caption: "First check retrieval: was the right chunk in the top 3? 94% of the time."}
+      - {at: 1, when: "!split", from: q, to: gen, packet: "is the answer right?", tone: bad, caption: "You only check the final answer."}
+      - {at: 2, when: split, from: ret, to: gen, packet: "answer right when chunk found?", tone: good, notes: {gen: "correct 71%"}, caption: "Then check answers only where the chunk was found: right just 71% of the time."}
+      - {at: 2, when: "!split", active: [gen], tone: bad, notes: {gen: "68% correct overall"}, caption: "68% correct. But why are the rest wrong?"}
+      - {at: 3, when: split, from: gen, to: dx, packet: "fix the prompt, not the search", tone: good, caption: "Retrieval is fine; the model misuses good context. You know exactly what to fix."}
+      - {at: 3, when: "!split", from: gen, to: dx, packet: "change… everything?", tone: bad, caption: "One number can't tell you which half is broken. Score retrieval and answers separately."}
+  code:
+    file: evaluate.py
+    source: |
+      # Each test: the chunk that should be found, what was retrieved, and whether the answer was right.
+      tests = [
+          {"want": "c4", "got": ["c4", "c1", "c9"], "answer_ok": True},
+          {"want": "c2", "got": ["c7", "c2", "c3"], "answer_ok": False},
+          {"want": "c5", "got": ["c1", "c3", "c8"], "answer_ok": False},
+          {"want": "c6", "got": ["c6", "c2", "c1"], "answer_ok": True},
+      ]
+
+      found = [t for t in tests if t["want"] in t["got"]]
+      hit_rate = len(found) / len(tests)
+      answer_when_found = sum(t["answer_ok"] for t in found) / len(found)
+
+      print("retrieval hit rate:", hit_rate)
+      print("answer correct when the chunk was found:", round(answer_when_found, 2))
+      for t in tests:
+          if t["want"] not in t["got"]:
+              print("retrieval miss:", t["want"])
+          elif not t["answer_ok"]:
+              print("generation miss:", t["want"])
+    notes:
+      2: ["Each test records what should be found and what happened.", "Per-example evaluation records."]
+      9: ["Which tests found the right chunk?", "Retrieval success subset."]
+      10: ["Retrieval score: how often the right chunk came back.", "Hit rate @3."]
+      11: ["Answer score, only where retrieval worked.", "Conditional generation accuracy."]
+      15: ["Label each failure as a retrieval miss or a generation miss.", "Error attribution."]
+  exercise:
+    prompt: 'Write diagnose(test). test is a dict with "want", "got" (a list) and "answer_ok". Return "retrieval miss" if want is not in got, "generation miss" if it is but answer_ok is False, and "pass" otherwise.'
+    starter: |
+      def diagnose(test):
+          return "pass" if test["answer_ok"] else "generation miss"
+    tests: |
+      assert diagnose({"want": "c1", "got": ["c1"], "answer_ok": True}) == "pass", "Found and right."
+      assert diagnose({"want": "c1", "got": ["c1"], "answer_ok": False}) == "generation miss", "Found but answered wrong."
+      assert diagnose({"want": "c1", "got": ["c2"], "answer_ok": False}) == "retrieval miss", "Not found at all."
+    solution: |
+      def diagnose(test):
+          if test["want"] not in test["got"]:
+              return "retrieval miss"
+          if not test["answer_ok"]:
+              return "generation miss"
+          return "pass"
+
+- topic: ragas-metrics
+  try_scene:
+    engine: flow
+    title: What does faithfulness catch?
+    track: [Answer, Split claims, Check sources, Score]
+    actors:
+      - {id: ans, label: Answer, icon: chat, x: 10, y: 50}
+      - {id: claims, label: Claims, icon: list, x: 38, y: 50}
+      - {id: ctx, label: Sources, icon: doc, x: 64, y: 50}
+      - {id: score, label: Faithfulness, icon: gauge, x: 90, y: 50}
+    switches:
+      - {id: faith, label: Faithfulness check, label_on: "ON · every claim checked against sources", label_off: "OFF · just 'does it sound right?'", track: 2, actor: ctx}
+    steps:
+      - {at: 0, active: [ans], notes: {ans: "'12 days, and you can carry 5 forward'"}, caption: "The answer sounds confident and helpful."}
+      - {at: 1, from: ans, to: claims, packet: "2 claims", tone: ask, notes: {claims: "12 days · carry 5 forward"}, caption: "It's split into separate claims."}
+      - {at: 2, when: faith, from: claims, to: ctx, packet: "check each claim", tone: good, notes: {ctx: "claim 2 not in sources"}, caption: "Each claim is checked against the retrieved sources. 'Carry 5 forward' appears nowhere."}
+      - {at: 2, when: "!faith", active: [claims], tone: bad, notes: {claims: "sounds fine"}, caption: "Nobody checks the claims against the sources."}
+      - {at: 3, when: faith, from: ctx, to: score, packet: "1 of 2 supported = 0.5", tone: good, caption: "Faithfulness is 0.5: half the answer is made up. Caught before users see it."}
+      - {at: 3, when: "!faith", from: claims, to: score, packet: "looks great", tone: bad, caption: "The invented rule reaches users. Faithfulness measures whether answers stick to the sources."}
+  code:
+    file: faithfulness.py
+    source: |
+      sources = "Casual leave is 12 days a year. Unused casual leave cannot be carried forward."
+
+      def claims(answer):
+          return [c.strip() for c in answer.split(" and ") if c.strip()]
+
+      def supported(claim, sources):
+          # Stand-in for an LLM judge: is every key word of the claim in the sources?
+          keys = [w for w in claim.lower().replace(".", "").split() if len(w) > 3]
+          return all(k in sources.lower() for k in keys)
+
+      def faithfulness(answer, sources):
+          cs = claims(answer)
+          return round(sum(supported(c, sources) for c in cs) / len(cs), 2)
+
+      good = "Casual leave is 12 days and unused leave cannot be carried forward"
+      bad = "Casual leave is 12 days and you can carry 5 days into next year"
+      print(faithfulness(good, sources))
+      print(faithfulness(bad, sources))
+    notes:
+      1: ["The retrieved sources the answer should stick to.", "Retrieved context."]
+      3: ["Split the answer into separate claims.", "Claim decomposition (RAGAS uses an LLM for this)."]
+      6: ["Is this claim backed by the sources?", "Per-claim support check (an LLM judge in RAGAS)."]
+      11: ["Faithfulness = supported claims ÷ all claims.", "Faithfulness metric."]
+      17: ["Both claims supported: 1.0.", "Fully grounded."]
+      18: ["One invented claim: 0.5.", "Partially hallucinated."]
+  exercise:
+    prompt: 'Write faithfulness(claims, supported). claims is a list of claim strings and supported is the set of claims a judge found in the sources. Return the share that are supported, rounded to 2 decimals, or 1.0 when there are no claims.'
+    starter: |
+      def faithfulness(claims, supported):
+          return 1.0
+    tests: |
+      assert faithfulness(["a", "b"], {"a"}) == 0.5, "1 of 2 supported."
+      assert faithfulness(["a", "b", "c"], {"a", "b", "c"}) == 1.0, "All supported."
+      assert faithfulness(["a", "b", "c"], {"b"}) == 0.33, "1 of 3 supported."
+      assert faithfulness([], set()) == 1.0, "No claims: nothing to contradict."
+    solution: |
+      def faithfulness(claims, supported):
+          if not claims:
+              return 1.0
+          return round(sum(c in supported for c in claims) / len(claims), 2)
+
+- topic: rag-optimisation
+  try_scene:
+    engine: flow
+    title: Why change one thing at a time?
+    track: [Change, Evaluate, Compare, "Keep?"]
+    actors:
+      - {id: change, label: Change, icon: settings, x: 10, y: 50}
+      - {id: eval, label: Test set, icon: list, x: 38, y: 50}
+      - {id: cmp, label: Before vs after, icon: gauge, x: 64, y: 50}
+      - {id: keep, label: Decision, icon: check, x: 90, y: 50}
+    switches:
+      - {id: one, label: One change at a time, label_on: "ON · only chunk size changed", label_off: "OFF · chunk size, k and prompt all at once", track: 0, actor: change}
+    steps:
+      - {at: 0, when: one, active: [change], tone: good, notes: {change: "chunk 300 → 500"}, caption: "You change one thing: chunk size from 300 to 500."}
+      - {at: 0, when: "!one", active: [change], tone: bad, notes: {change: "3 changes together"}, caption: "You change chunk size, k and the prompt all at once."}
+      - {at: 1, from: change, to: eval, packet: "run 50 tests", tone: ask, caption: "Run the same test set as before."}
+      - {at: 2, when: one, from: eval, to: cmp, packet: "0.78 → 0.84", tone: good, notes: {cmp: "+0.06 from chunk size"}, caption: "The score went up 0.06, and you know exactly why."}
+      - {at: 2, when: "!one", from: eval, to: cmp, packet: "0.78 → 0.80", tone: bad, notes: {cmp: "which change helped?"}, caption: "The score went up 0.02. Maybe one change helped and another hurt."}
+      - {at: 3, when: one, from: cmp, to: keep, packet: "keep chunk 500", tone: good, caption: "Keep it, then try the next change. Progress you can explain."}
+      - {at: 3, when: "!one", from: cmp, to: keep, packet: "keep… all of it?", tone: bad, caption: "You can't tell which change to keep. Change one thing, measure, then decide."}
+  code:
+    file: experiment.py
+    source: |
+      # Results of experiments on the same 50-question test set.
+      baseline = {"chunk": 300, "k": 3, "score": 0.78}
+      experiments = [
+          {"change": "chunk 300 -> 500", "score": 0.84},
+          {"change": "k 3 -> 5", "score": 0.79},
+          {"change": "add reranker", "score": 0.88},
+          {"change": "shorter prompt", "score": 0.75},
+      ]
+
+      current = baseline["score"]
+      for e in experiments:
+          gain = round(e["score"] - current, 2)
+          if gain >= 0.02:
+              print(f"KEEP  {e['change']}: {current} -> {e['score']} (+{gain})")
+              current = e["score"]
+          else:
+              print(f"DROP  {e['change']}: {e['score']} (change {gain:+})")
+      print("final score:", current)
+    notes:
+      2: ["Where you started.", "Baseline configuration and score."]
+      3: ["Each experiment changes one thing and is scored on the same tests.", "Single-variable experiments."]
+      11: ["Compare every change with the current best.", "Sequential A/B decisions."]
+      13: ["Keep it only if it clearly helps (at least +0.02).", "Minimum effect size to avoid noise."]
+      17: ["Otherwise undo it.", "Revert non-improving changes."]
+  exercise:
+    prompt: 'Write keep_changes(start, experiments, min_gain). experiments is a list of (name, score), each measured on top of the current best. Keep a change only when its score beats the current best by at least min_gain (then it becomes the new best). Return the list of kept names.'
+    starter: |
+      def keep_changes(start, experiments, min_gain):
+          return [name for name, score in experiments]
+    tests: |
+      exps = [("chunk 500", 0.84), ("k 5", 0.85), ("reranker", 0.9), ("short prompt", 0.86)]
+      assert keep_changes(0.78, exps, 0.02) == ["chunk 500", "reranker"], "Only clear wins are kept."
+      assert keep_changes(0.95, exps, 0.02) == [], "Nothing beats a strong start."
+    solution: |
+      def keep_changes(start, experiments, min_gain):
+          best, kept = start, []
+          for name, score in experiments:
+              if score - best >= min_gain - 1e-9:
+                  kept.append(name)
+                  best = score
+          return kept
+
+- topic: rag-tracing
+  try_scene:
+    engine: flow
+    title: Where did the time go?
+    track: [Request, Embed, Search, Generate]
+    actors:
+      - {id: req, label: Request, icon: person, x: 10, y: 50}
+      - {id: embed, label: Embed, icon: spark, x: 36, y: 50}
+      - {id: search, label: Search, icon: db, x: 62, y: 50}
+      - {id: gen, label: Generate, icon: brain, x: 88, y: 50}
+    switches:
+      - {id: trace, label: Tracing, label_on: "ON · time and inputs recorded per step", label_off: "OFF · only the total time", track: 1, actor: req}
+    steps:
+      - {at: 0, active: [req], notes: {req: "took 4.2 s"}, caption: "A user complains: answers take more than 4 seconds."}
+      - {at: 1, when: trace, from: req, to: embed, packet: "embed: 0.1 s", tone: good, notes: {embed: "0.1 s"}, caption: "With tracing, every step records its time. Embedding took 0.1 s."}
+      - {at: 1, when: "!trace", active: [req], tone: bad, notes: {req: "4.2 s total, no detail"}, caption: "Without tracing, you only know the total."}
+      - {at: 2, when: trace, from: embed, to: search, packet: "search: 3.4 s", tone: bad, notes: {search: "3.4 s · no index!"}, caption: "Search took 3.4 s. The trace shows it scanned every vector: the index was missing."}
+      - {at: 2, when: "!trace", active: [req], tone: bad, caption: "Is it the model? The network? The database? You'd be guessing."}
+      - {at: 3, when: trace, from: search, to: gen, packet: "generate: 0.7 s", tone: good, notes: {gen: "0.7 s"}, caption: "Generation was only 0.7 s. Fix the index and answers drop to about 1 second."}
+      - {at: 3, when: "!trace", active: [gen], tone: bad, notes: {gen: "switch to a faster model?"}, caption: "You'd probably blame the model and change it, which wouldn't help. Trace every step."}
+  code:
+    file: trace.py
+    source: |
+      import time
+
+      trace = []
+
+      def step(name):
+          # A decorator that records how long each step takes.
+          def wrap(fn):
+              def run(*args):
+                  start = time.perf_counter()
+                  out = fn(*args)
+                  trace.append({"step": name, "ms": round((time.perf_counter() - start) * 1000, 1)})
+                  return out
+              return run
+          return wrap
+
+      @step("embed")
+      def embed(q):
+          return [len(q)]
+
+      @step("search")
+      def search(v):
+          total = sum(i * i for i in range(200_000))  # pretend this is slow
+          return ["Casual leave is 12 days"]
+
+      @step("generate")
+      def generate(chunks):
+          return "12 days [1]"
+
+      print(generate(search(embed("how many casual leaves?"))))
+      slowest = max(trace, key=lambda s: s["ms"])
+      print([s["step"] for s in trace], "slowest:", slowest["step"])
+    notes:
+      3: ["The trace: one entry per step.", "Span list for one request."]
+      5: ["A wrapper that times any step.", "Decorator-based instrumentation."]
+      11: ["Record the step's name and how long it took.", "Emit a span with duration."]
+      16: ["Mark each step of the RAG pipeline.", "Instrument each stage."]
+      21: ["Search is deliberately slow here.", "Simulated bottleneck."]
+      29: ["Run one request through the pipeline.", "End-to-end call."]
+      30: ["The trace points straight at the slow step.", "Find the bottleneck from spans."]
+  exercise:
+    prompt: 'Write slowest(trace). trace is a list of {"step": name, "ms": number}. Return the name of the step that took the most milliseconds in total (a step can appear more than once).'
+    starter: |
+      def slowest(trace):
+          return trace[0]["step"]
+    tests: |
+      t = [{"step": "embed", "ms": 80}, {"step": "search", "ms": 900}, {"step": "generate", "ms": 700}]
+      assert slowest(t) == "search", "search took the longest."
+      t2 = [{"step": "generate", "ms": 500}, {"step": "search", "ms": 600}, {"step": "generate", "ms": 400}]
+      assert slowest(t2) == "generate", "Add up repeated steps: generate is 900 in total."
+    solution: |
+      def slowest(trace):
+          totals = {}
+          for s in trace:
+              totals[s["step"]] = totals.get(s["step"], 0) + s["ms"]
+          return max(totals, key=totals.get)
+
+- topic: build-rag-app
+  try_scene:
+    engine: flow
+    title: What does each half of the app do?
+    track: [Documents, Ingest, Store, Ask, Answer]
+    actors:
+      - {id: docs, label: Documents, icon: folder, x: 10, y: 24}
+      - {id: ingest, label: Ingester, icon: code, x: 40, y: 24}
+      - {id: db, label: Vector store, icon: db, x: 70, y: 24}
+      - {id: user, label: User, icon: person, x: 10, y: 76}
+      - {id: app, label: Answerer, icon: brain, x: 70, y: 76}
+    switches:
+      - {id: ingest, label: Ingester ran, label_on: "ON · documents chunked and stored", label_off: "OFF · the store is empty", track: 1, actor: ingest}
+    steps:
+      - {at: 0, active: [docs], notes: {docs: "HR policies"}, caption: "A complete RAG app is two programs. The first works on your documents."}
+      - {at: 1, when: ingest, from: docs, to: ingest, packet: "load · clean · chunk · embed", tone: good, caption: "The ingester loads, cleans, chunks and embeds the documents. It runs when documents change."}
+      - {at: 1, when: "!ingest", active: [ingest], tone: bad, notes: {ingest: "never ran"}, caption: "The ingester never ran."}
+      - {at: 2, when: ingest, from: ingest, to: db, packet: "340 chunks", tone: good, notes: {db: "340 chunks"}, caption: "The chunks and their vectors are stored."}
+      - {at: 2, when: "!ingest", active: [db], tone: bad, notes: {db: "0 chunks"}, caption: "The store is empty."}
+      - {at: 3, from: user, to: app, packet: "How many casual leaves?", tone: ask, caption: "The second program, the answerer, runs on every question."}
+      - {at: 4, when: ingest, from: db, to: app, packet: "top chunks", tone: good, notes: {app: "12 days [1]"}, caption: "It retrieves the best chunks and answers with a citation."}
+      - {at: 4, when: "!ingest", active: [app], tone: bad, notes: {app: "I don't know."}, caption: "Nothing to retrieve, so the honest answer is 'I don't know'. Both halves are needed."}
+  code:
+    file: rag_app.py
+    source: |
+      import math
+      import re
+
+      # ---------- ingester: runs when documents change ----------
+      DOCS = {"policy.md": "Casual leave is 12 days a year. Unused casual leave cannot be carried forward. Sick leave needs a note."}
+      VOCAB = ["leave", "casual", "sick", "carried", "note", "days"]
+
+      def embed(text):
+          words = re.findall(r"[a-z]+", text.lower())
+          return [words.count(v) for v in VOCAB]
+
+      store = []
+      for source, text in DOCS.items():
+          for n, sentence in enumerate(s.strip() for s in text.split(".") if s.strip()):
+              store.append({"id": f"{source}#{n}", "text": sentence, "v": embed(sentence)})
+
+      # ---------- answerer: runs on every question ----------
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
+          return dot / (na * nb) if na and nb else 0.0
+
+      def answer(question, k=1, min_score=0.3):
+          q = embed(question)
+          hits = sorted(store, key=lambda r: cosine(q, r["v"]), reverse=True)[:k]
+          hits = [h for h in hits if cosine(q, h["v"]) >= min_score]
+          if not hits:
+              return "I don't know."
+          return f"{hits[0]['text']}. [{hits[0]['id']}]"
+
+      print(len(store), "chunks stored")
+      print(answer("can casual leave be carried forward?"))
+      print(answer("what is the wifi password?"))
+    notes:
+      4: ["Part 1, the ingester: turn documents into stored chunks.", "Offline indexing pipeline."]
+      8: ["A toy embedding: word counts over a small vocabulary.", "Bag-of-words stand-in for a real embedding model."]
+      12: ["Chunk by sentence and store each with a stable ID.", "Chunk, embed, upsert."]
+      17: ["Part 2, the answerer: runs on every question.", "Online query pipeline."]
+      23: ["Embed the question, rank chunks, keep the best.", "Retrieve top-k."]
+      26: ["Too weak a match? Say 'I don't know'.", "Score threshold for honest refusals."]
+      29: ["Answer with the source ID as a citation.", "Grounded, cited response."]
+      33: ["A question the documents can't answer.", "Out-of-scope query."]
+  exercise:
+    prompt: 'Write answer(question, store, min_score). store is a list of {"id", "text", "score"} where score is how well that chunk matches question. Return "<text> [<id>]" for the best chunk if its score is at least min_score, otherwise "I don''t know."'
+    starter: |
+      def answer(question, store, min_score):
+          best = store[0]
+          return f"{best['text']} [{best['id']}]"
+    tests: |
+      store = [{"id": "p#0", "text": "Casual leave is 12 days", "score": 0.4}, {"id": "p#1", "text": "No carry forward", "score": 0.9}]
+      assert answer("carry forward?", store, 0.5) == "No carry forward [p#1]", "Use the best-scoring chunk."
+      assert answer("wifi?", [{"id": "p#0", "text": "x", "score": 0.1}], 0.5) == "I don't know.", "Weak matches mean I don't know."
+      assert answer("anything", [], 0.5) == "I don't know.", "An empty store means I don't know."
+    solution: |
+      def answer(question, store, min_score):
+          if not store:
+              return "I don't know."
+          best = max(store, key=lambda r: r["score"])
+          if best["score"] < min_score:
+              return "I don't know."
+          return f"{best['text']} [{best['id']}]"
