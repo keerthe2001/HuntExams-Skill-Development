@@ -1,0 +1,410 @@
+# Extra parts for World 6 (part 1): frameworks, LangChain and LangGraph basics.
+# The examples are small plain-Python versions of each idea, so they run in the browser.
+
+- topic: frameworks-overview
+  try_scene:
+    engine: flow
+    title: What does a framework give you?
+    track: [Your app, Framework, Pieces, Ship]
+    actors:
+      - {id: app, label: Your app, icon: code, x: 10, y: 50}
+      - {id: fw, label: Framework, icon: layers, x: 38, y: 50}
+      - {id: parts, label: Ready-made parts, icon: box, x: 64, y: 50}
+      - {id: ship, label: Shipped, icon: check, x: 90, y: 50}
+    switches:
+      - {id: fw, label: Use a framework, label_on: "ON · retries, tracing, many models built in", label_off: "OFF · write every piece yourself", track: 1, actor: fw}
+    steps:
+      - {at: 0, active: [app], notes: {app: "RAG agent · 3 model providers"}, caption: "You need an agent that works with three model providers, retries failures and records traces."}
+      - {at: 1, when: fw, from: app, to: fw, packet: "import the pieces", tone: good, caption: "A framework already has model wrappers, retries, tool calling and tracing."}
+      - {at: 1, when: "!fw", active: [app], tone: bad, notes: {app: "writing it all by hand"}, caption: "Without one, you write and maintain every piece yourself."}
+      - {at: 2, when: fw, from: fw, to: parts, packet: "swap providers in one line", tone: good, notes: {parts: "less code to own"}, caption: "Switching provider is one line. But you must learn the framework's way of doing things."}
+      - {at: 2, when: "!fw", active: [app], tone: bad, notes: {app: "3 adapters · retries · tracing"}, caption: "Three adapters, your own retries, your own tracing. Full control, but a lot of code."}
+      - {at: 3, when: fw, from: parts, to: ship, packet: "1 week", tone: good, caption: "Shipped quickly. Frameworks trade some control for speed."}
+      - {at: 3, when: "!fw", from: app, to: ship, packet: "4 weeks", tone: bad, caption: "It took four times as long. For small, simple apps that can still be the right choice."}
+  code:
+    file: choose.py
+    source: |
+      # A simple scorecard for "framework or plain Python?"
+      def recommend(needs):
+          score = 0
+          score += 2 if needs["providers"] > 1 else 0        # many model providers
+          score += 2 if needs["tools"] > 3 else 0            # lots of tools
+          score += 2 if needs["needs_tracing"] else 0        # built-in observability
+          score += 1 if needs["loops_or_branches"] else 0    # graphs help here
+          score -= 2 if needs["team_new_to_it"] else 0       # learning cost
+          return ("framework" if score >= 3 else "plain Python"), score
+
+      print(recommend({"providers": 3, "tools": 6, "needs_tracing": True, "loops_or_branches": True, "team_new_to_it": False}))
+      print(recommend({"providers": 1, "tools": 1, "needs_tracing": False, "loops_or_branches": False, "team_new_to_it": True}))
+    notes:
+      2: ["Add up the reasons for and against a framework.", "Weighted decision matrix."]
+      4: ["Many model providers: frameworks wrap them all.", "Provider abstraction."]
+      6: ["Built-in tracing saves building your own.", "Observability integrations."]
+      8: ["A new tool costs time to learn.", "Adoption cost."]
+      11: ["A big agent: framework.", "High complexity."]
+      12: ["A tiny script: plain Python is enough.", "Low complexity."]
+  exercise:
+    prompt: 'Write recommend(providers, tools, team_new). Start at 0. Add 2 if providers > 1, add 2 if tools > 3, and subtract 2 if team_new is True. Return "framework" if the total is 3 or more, otherwise "plain Python".'
+    starter: |
+      def recommend(providers, tools, team_new):
+          return "framework"
+    tests: |
+      assert recommend(3, 6, False) == "framework", "Many providers and tools: framework."
+      assert recommend(1, 1, False) == "plain Python", "A tiny app doesn't need one."
+      assert recommend(3, 6, True) == "plain Python", "A team new to it changes the answer."
+    solution: |
+      def recommend(providers, tools, team_new):
+          score = (2 if providers > 1 else 0) + (2 if tools > 3 else 0) - (2 if team_new else 0)
+          return "framework" if score >= 3 else "plain Python"
+
+- topic: langchain-fundamentals
+  try_scene:
+    engine: flow
+    title: Why parse the model's output?
+    track: [Prompt, Model, Parser, Your code]
+    actors:
+      - {id: prompt, label: Prompt template, icon: doc, x: 10, y: 50}
+      - {id: model, label: Chat model, icon: brain, x: 38, y: 50}
+      - {id: parser, label: Output parser, icon: filter, x: 64, y: 50}
+      - {id: code, label: Your code, icon: code, x: 90, y: 50}
+    switches:
+      - {id: parser, label: Output parser, label_on: "ON · turn text into a dict", label_off: "OFF · pass the raw text on", track: 2, actor: parser}
+    steps:
+      - {at: 0, active: [prompt], notes: {prompt: "Extract name and city as JSON"}, caption: "A prompt template asks the model to extract a name and a city."}
+      - {at: 1, from: prompt, to: model, packet: "filled prompt", tone: ask, notes: {model: "'Sure! {\"name\": \"Asha\"…}'"}, caption: "The model replies with JSON, plus a friendly sentence in front."}
+      - {at: 2, when: parser, from: model, to: parser, packet: "find + parse the JSON", tone: good, notes: {parser: "{name: Asha, city: Pune}"}, caption: "The output parser finds the JSON, parses it and checks the fields."}
+      - {at: 2, when: "!parser", from: model, to: code, packet: "'Sure! {…}'", tone: bad, caption: "The raw text goes to your code."}
+      - {at: 3, when: parser, from: parser, to: code, packet: "data['city'] = 'Pune'", tone: good, caption: "Your code gets a clean dict. Prompt → model → parser is the basic pipeline."}
+      - {at: 3, when: "!parser", active: [code], tone: bad, notes: {code: "JSONDecodeError"}, caption: "json.loads fails on 'Sure!'. Parsers make model output usable."}
+  code:
+    file: pipe.py
+    source: |
+      import json
+
+      # A tiny version of LangChain's idea: small steps joined with |
+      class Step:
+          def __init__(self, fn):
+              self.fn = fn
+          def __or__(self, other):
+              return Step(lambda x: other.fn(self.fn(x)))
+          def invoke(self, x):
+              return self.fn(x)
+
+      prompt = Step(lambda d: f"Extract name and city as JSON from: {d['text']}")
+      model = Step(lambda p: 'Sure! {"name": "Asha", "city": "Pune"}')   # stand-in for a chat model
+      parser = Step(lambda reply: json.loads(reply[reply.index("{"):]))
+
+      chain = prompt | model | parser
+      result = chain.invoke({"text": "Hi, I'm Asha from Pune"})
+      print(result["city"])
+    notes:
+      4: ["Each step wraps one function.", "Runnable-style wrapper."]
+      7: ["The | sign joins two steps: the output of one feeds the next.", "Operator overloading for composition (like LCEL)."]
+      12: ["A prompt template step.", "PromptTemplate."]
+      13: ["A pretend model reply with extra chatter.", "Chat model stand-in."]
+      14: ["The parser keeps only the JSON and parses it.", "Output parser."]
+      16: ["Prompt, then model, then parser, in one line.", "Composed chain."]
+  exercise:
+    prompt: 'Write parse_json_reply(reply). Take the text from the first "{" to the last "}", parse it with json.loads and return the dict. If there is no JSON object, raise ValueError.'
+    starter: |
+      import json
+
+      def parse_json_reply(reply):
+          return json.loads(reply)
+    tests: |
+      assert parse_json_reply('Sure! {"name": "Asha", "city": "Pune"} Hope that helps.') == {"name": "Asha", "city": "Pune"}, "Ignore text around the JSON."
+      assert parse_json_reply('{"a": 1}') == {"a": 1}, "Plain JSON still works."
+      try:
+          parse_json_reply("No JSON here")
+          assert False, "Missing JSON must raise ValueError."
+      except ValueError:
+          pass
+    solution: |
+      import json
+
+      def parse_json_reply(reply):
+          start, end = reply.find("{"), reply.rfind("}")
+          if start == -1 or end < start:
+              raise ValueError("no JSON object in reply")
+          return json.loads(reply[start:end + 1])
+
+- topic: langchain-chains
+  try_scene:
+    engine: flow
+    title: What does each link in the chain add?
+    track: [Question, Retriever, Prompt, Model]
+    actors:
+      - {id: q, label: Question, icon: search, x: 10, y: 50}
+      - {id: ret, label: Retriever, icon: db, x: 38, y: 50}
+      - {id: prompt, label: Prompt, icon: doc, x: 64, y: 50}
+      - {id: llm, label: Model, icon: brain, x: 90, y: 50}
+    switches:
+      - {id: ret, label: Retriever link, label_on: "ON · fetch documents first", label_off: "OFF · question straight to the prompt", track: 1, actor: ret}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'leave days for interns?'"}, caption: "A question about your company's own policy."}
+      - {at: 1, when: ret, from: q, to: ret, packet: "search policies", tone: good, notes: {ret: "'Interns: 1 day a month'"}, caption: "The retriever link fetches the relevant policy."}
+      - {at: 1, when: "!ret", from: q, to: prompt, packet: "question only", tone: bad, caption: "Without the retriever, only the question moves on."}
+      - {at: 2, when: ret, from: ret, to: prompt, packet: "context + question", tone: good, caption: "The prompt link puts the context and the question together."}
+      - {at: 2, when: "!ret", active: [prompt], tone: bad, notes: {prompt: "no context"}, caption: "The prompt has no company facts in it."}
+      - {at: 3, when: ret, from: prompt, to: llm, packet: "1 day a month [policy]", tone: good, caption: "A correct, sourced answer. Each link's output feeds the next."}
+      - {at: 3, when: "!ret", from: prompt, to: llm, packet: "usually 12 days?", tone: bad, caption: "A generic guess. A retrieval chain is retriever → prompt → model."}
+  code:
+    file: retrieval_chain.py
+    source: |
+      docs = ["Interns get 1 leave day a month.", "Employees get 12 casual leave days.", "Pantry opens at 9."]
+
+      def retriever(question):
+          words = set(question.lower().split())
+          hits = [d for d in docs if words & set(d.lower().strip(".").split())]
+          return {"question": question, "context": hits[:2]}
+
+      def prompt(inputs):
+          ctx = "\n".join(inputs["context"])
+          return f"Answer from this context only:\n{ctx}\n\nQuestion: {inputs['question']}"
+
+      def model(text):
+          return "Interns get 1 leave day a month." if "Interns" in text else "I don't know."
+
+      def chain(*steps):
+          def run(x):
+              for step in steps:
+                  x = step(x)
+              return x
+          return run
+
+      rag = chain(retriever, prompt, model)
+      print(rag("how many leave days do interns get"))
+    notes:
+      3: ["Link 1: find documents that match the question.", "Retriever."]
+      8: ["Link 2: put the context and question into a prompt.", "Prompt template."]
+      12: ["Link 3: the model (a stand-in here).", "LLM call."]
+      15: ["chain() runs the steps in order, each output feeding the next.", "Sequential composition."]
+      22: ["A retrieval chain: retriever → prompt → model.", "create_retrieval_chain equivalent."]
+  exercise:
+    prompt: 'Write chain(*steps). It returns a function run(x) that passes x through every step in order and returns the final result.'
+    starter: |
+      def chain(*steps):
+          def run(x):
+              return steps[0](x)
+          return run
+    tests: |
+      add1 = lambda x: x + 1
+      double = lambda x: x * 2
+      assert chain(add1, double)(3) == 8, "(3 + 1) * 2 = 8"
+      assert chain(double, add1)(3) == 7, "Order matters: 3 * 2 + 1 = 7"
+      assert chain()(5) == 5, "No steps returns the input."
+    solution: |
+      def chain(*steps):
+          def run(x):
+              for step in steps:
+                  x = step(x)
+              return x
+          return run
+
+- topic: langgraph-architecture
+  try_scene:
+    engine: flow
+    title: Why model an agent as a graph?
+    track: [Agent node, Tool node, Back to agent, End]
+    actors:
+      - {id: agent, label: Agent node, icon: brain, x: 14, y: 50}
+      - {id: tools, label: Tool node, icon: wrench, x: 50, y: 24}
+      - {id: state, label: Shared state, icon: list, x: 50, y: 76}
+      - {id: end, label: END, icon: check, x: 86, y: 50}
+    switches:
+      - {id: loop, label: Loop edge, label_on: "ON · tools → back to agent", label_off: "OFF · a straight line, no way back", track: 2, actor: tools}
+    steps:
+      - {at: 0, active: [agent], notes: {agent: "needs weather, then convert"}, caption: "The agent node needs two tool calls, one after the other."}
+      - {at: 1, from: agent, to: tools, packet: "get_weather", tone: ask, notes: {tools: "31°C"}, caption: "An edge goes to the tool node."}
+      - {at: 2, when: loop, from: tools, to: agent, packet: "result in state", tone: good, notes: {state: "c = 31"}, caption: "A loop edge brings the result back to the agent, which can decide again."}
+      - {at: 2, when: "!loop", from: tools, to: end, packet: "31°C (°F?)", tone: bad, caption: "A straight chain has no way back: it ends after one tool call."}
+      - {at: 3, when: loop, from: agent, to: end, packet: "88°F", tone: good, caption: "After a second tool call, it finishes. Graphs can loop and branch; chains can't."}
+      - {at: 3, when: "!loop", active: [end], tone: bad, notes: {end: "unfinished answer"}, caption: "The job is only half done. Agents need cycles."}
+  code:
+    file: mini_graph.py
+    source: |
+      # A tiny version of LangGraph's idea: nodes, edges and shared state.
+      class Graph:
+          def __init__(self):
+              self.nodes, self.edges = {}, {}
+
+          def add_node(self, name, fn):
+              self.nodes[name] = fn
+
+          def add_edge(self, src, pick):
+              self.edges[src] = pick            # pick(state) -> next node name
+
+          def run(self, state, start, limit=10):
+              node = start
+              for _ in range(limit):
+                  if node == "END":
+                      return state
+                  state = {**state, **self.nodes[node](state)}
+                  node = self.edges[node](state)
+              return state
+
+      g = Graph()
+      g.add_node("agent", lambda s: {"todo": "weather" if "c" not in s else ("convert" if "f" not in s else None)})
+      g.add_node("tools", lambda s: {"c": 31} if s["todo"] == "weather" else {"f": s["c"] * 9 / 5 + 32})
+      g.add_edge("agent", lambda s: "tools" if s["todo"] else "END")
+      g.add_edge("tools", lambda s: "agent")
+      print(g.run({}, "agent"))
+    notes:
+      2: ["A graph holds nodes (functions) and edges (what runs next).", "StateGraph in miniature."]
+      9: ["An edge is a function that picks the next node from the state.", "Conditional edge."]
+      12: ["Run node after node until END, with a safety limit.", "Graph execution with a recursion limit."]
+      17: ["Each node returns only what it changes; it's merged into the state.", "Partial state updates."]
+      22: ["The agent node decides what's needed next.", "Agent node."]
+      24: ["agent → tools when there's work, else END.", "Routing edge."]
+      25: ["tools → agent: the loop that chains can't do.", "Cycle back to the agent."]
+  exercise:
+    prompt: 'Write run(nodes, edges, state, start, limit). Starting at start, run nodes[node](state), merge its returned dict into state, then move to edges[node](state). Stop and return state when the node is "END", or after limit node runs.'
+    starter: |
+      def run(nodes, edges, state, start, limit):
+          return nodes[start](state)
+    tests: |
+      nodes = {"count": lambda s: {"n": s["n"] + 1}}
+      edges = {"count": lambda s: "count" if s["n"] < 3 else "END"}
+      assert run(nodes, edges, {"n": 0}, "count", 10) == {"n": 3}, "Loop until the edge says END."
+      assert run(nodes, edges, {"n": 0}, "count", 2) == {"n": 2}, "Stop at the limit."
+    solution: |
+      def run(nodes, edges, state, start, limit):
+          node = start
+          for _ in range(limit):
+              if node == "END":
+                  return state
+              state = {**state, **nodes[node](state)}
+              node = edges[node](state)
+          return state
+
+- topic: graph-workflows
+  try_scene:
+    engine: flow
+    title: Why a fixed workflow instead of a free agent?
+    track: [Classify, Fetch, Draft, Check]
+    actors:
+      - {id: cls, label: Classify, icon: filter, x: 10, y: 50}
+      - {id: fetch, label: Fetch order, icon: db, x: 37, y: 50}
+      - {id: draft, label: Draft reply, icon: doc, x: 64, y: 50}
+      - {id: check, label: Policy check, icon: shield, x: 90, y: 50}
+    switches:
+      - {id: fixed, label: Fixed workflow, label_on: "ON · the same 4 steps every time", label_off: "OFF · let the agent decide each step", track: 0, actor: cls}
+    steps:
+      - {at: 0, active: [cls], notes: {cls: "'Where is my order OD-77?'"}, caption: "A support ticket arrives. The steps for this kind of ticket are always the same."}
+      - {at: 1, when: fixed, from: cls, to: fetch, packet: "intent: order status", tone: good, caption: "The workflow classifies it, then always fetches the order."}
+      - {at: 1, when: "!fixed", active: [cls], tone: bad, notes: {cls: "agent: 'maybe search the FAQ?'"}, caption: "A free agent wanders: it searches the FAQ first, then the web."}
+      - {at: 2, when: fixed, from: fetch, to: draft, packet: "shipped, arrives Friday", tone: good, caption: "The draft step writes a reply from the real order data."}
+      - {at: 2, when: "!fixed", active: [fetch], tone: bad, notes: {fetch: "never called"}, caption: "It never looks up the order."}
+      - {at: 3, when: fixed, from: draft, to: check, packet: "passes policy", tone: good, notes: {check: "4 steps · 2 s · same every time"}, caption: "Every ticket takes the same tested path: fast, cheap and predictable."}
+      - {at: 3, when: "!fixed", active: [draft], tone: bad, notes: {draft: "9 steps · vague answer"}, caption: "Nine steps and a vague reply. When you know the steps, write them as a workflow."}
+  code:
+    file: workflow.py
+    source: |
+      ORDERS = {"OD-77": "shipped, arrives Friday"}
+
+      def classify(s):
+          return {"intent": "status" if "order" in s["ticket"].lower() else "other"}
+
+      def fetch(s):
+          order_id = next((w.strip("?.") for w in s["ticket"].split() if w.startswith("OD-")), None)
+          return {"order": ORDERS.get(order_id, "not found")}
+
+      def draft(s):
+          return {"reply": f"Your order is {s['order']}."}
+
+      def check(s):
+          return {"ok": "refund" not in s["reply"].lower()}
+
+      workflow = [classify, fetch, draft, check]
+      state = {"ticket": "Where is my order OD-77?"}
+      for step in workflow:
+          state.update(step(state))
+          print(f"{step.__name__:<9} -> {state}")
+    notes:
+      3: ["Step 1: what kind of ticket is it?", "Classification node."]
+      6: ["Step 2: find the order ID and look it up.", "Deterministic data fetch."]
+      10: ["Step 3: write the reply from real data.", "Generation node."]
+      13: ["Step 4: check the reply against policy.", "Validation node."]
+      16: ["The workflow: the same steps, in the same order, every time.", "Static DAG."]
+      18: ["Trace each step as it runs.", "Per-node trace."]
+  exercise:
+    prompt: 'Write run_workflow(steps, state). Call each step with the state, merge the returned dict into state, and return the list of step names (fn.__name__) that ran. If a step returns {"stop": True}, stop after merging it.'
+    starter: |
+      def run_workflow(steps, state):
+          return [s.__name__ for s in steps]
+    tests: |
+      def a(s): return {"a": 1}
+      def b(s): return {"stop": True}
+      def c(s): return {"c": 3}
+      st = {}
+      assert run_workflow([a, c], st) == ["a", "c"] and st == {"a": 1, "c": 3}, "Run every step and merge results."
+      st2 = {}
+      assert run_workflow([a, b, c], st2) == ["a", "b"], "Stop after a step returns stop."
+      assert "c" not in st2, "Steps after stop don't run."
+    solution: |
+      def run_workflow(steps, state):
+          ran = []
+          for step in steps:
+              state.update(step(state))
+              ran.append(step.__name__)
+              if state.get("stop"):
+                  break
+          return ran
+
+- topic: nodes-edges-state
+  try_scene:
+    engine: flow
+    title: Why return only what changed?
+    track: [State, Node A, Node B, Merged]
+    actors:
+      - {id: state, label: State, icon: list, x: 10, y: 50}
+      - {id: a, label: retrieve, icon: db, x: 40, y: 24}
+      - {id: b, label: summarise, icon: doc, x: 40, y: 76}
+      - {id: out, label: Merged state, icon: layers, x: 84, y: 50}
+    switches:
+      - {id: partial, label: Partial updates, label_on: "ON · each node returns only its fields", label_off: "OFF · each node returns the whole state", track: 3, actor: out}
+    steps:
+      - {at: 0, active: [state], notes: {state: "question · docs · summary"}, caption: "Two nodes run side by side on the same state."}
+      - {at: 1, from: state, to: a, packet: "state", tone: ask, notes: {a: "returns docs"}, caption: "retrieve fills in docs."}
+      - {at: 2, from: state, to: b, packet: "state", tone: ask, notes: {b: "returns summary"}, caption: "summarise fills in summary."}
+      - {at: 3, when: partial, from: a, to: out, packet: "{docs} + {summary}", tone: good, notes: {out: "both fields kept"}, caption: "Each returned only its own field, so the graph merges both."}
+      - {at: 3, when: "!partial", from: b, to: out, packet: "whole state from B", tone: bad, notes: {out: "docs = [] again"}, caption: "Each returned the whole state; B's copy overwrote A's docs with the old empty list. Return only what you change."}
+  exercise:
+    prompt: 'Write merge(state, *updates). Return a new dict that starts as a copy of state and applies each update dict in order. The original state must not change.'
+    starter: |
+      def merge(state, *updates):
+          for u in updates:
+              state.update(u)
+          return state
+    tests: |
+      s = {"question": "q", "docs": [], "summary": ""}
+      out = merge(s, {"docs": ["d1"]}, {"summary": "short"})
+      assert out == {"question": "q", "docs": ["d1"], "summary": "short"}, "Apply every update."
+      assert s["docs"] == [], "Don't change the original state."
+      assert merge({"a": 1}, {"a": 2}, {"a": 3}) == {"a": 3}, "Later updates win."
+    solution: |
+      def merge(state, *updates):
+          out = dict(state)
+          for u in updates:
+              out.update(u)
+          return out
+
+- topic: conditional-routing
+  exercise:
+    prompt: 'Write route(message). Return "billing" if the message mentions "charged", "refund" or "invoice", "tech" if it mentions "crash", "error" or "bug", and "human" otherwise. Ignore upper and lower case.'
+    starter: |
+      def route(message):
+          return "tech"
+    tests: |
+      assert route("My card was CHARGED twice") == "billing", "Charges go to billing."
+      assert route("The app crashes on start") == "tech", "Crashes go to tech."
+      assert route("I want to speak to someone") == "human", "Anything else goes to a human."
+      assert route("Where is my invoice?") == "billing", "Invoices go to billing."
+    solution: |
+      def route(message):
+          m = message.lower()
+          if any(w in m for w in ("charged", "refund", "invoice")):
+              return "billing"
+          if any(w in m for w in ("crash", "error", "bug")):
+              return "tech"
+          return "human"

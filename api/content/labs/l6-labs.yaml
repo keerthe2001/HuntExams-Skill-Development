@@ -1,0 +1,512 @@
+- slug: lab-framework-choice
+  title: Decide when to use a framework
+  topic: frameworks-overview
+  body:
+    intro: >-
+      You'll write a small scorecard that weighs what a framework saves against what it costs,
+      and run it on two very different projects.
+    minutes: 8
+    steps:
+      - id: score
+        say: "Write score(needs): points for providers, tools and tracing; minus points if the team is new to it."
+        starter: ""
+        show: |
+          def score(needs):
+              s = 2 * (needs["providers"] > 1) + 2 * (needs["tools"] > 3) + 2 * needs["tracing"]
+              return s - 2 * needs["team_new"]
+        check: {expr: "score({'providers': 1, 'tools': 1, 'tracing': False, 'team_new': False}) == 0", fail: "A tiny project should score 0."}
+      - id: projects
+        say: "Describe two projects."
+        append: "\n"
+        show: |
+          big = {"providers": 3, "tools": 6, "tracing": True, "team_new": False}
+          small = {"providers": 1, "tools": 1, "tracing": False, "team_new": True}
+        check: {expr: "score(big) == 6", fail: "The big project should score 6."}
+      - id: decide
+        say: "Recommend a framework at 3 points or more, and print both decisions."
+        append: "\n"
+        show: |
+          for name, needs in (("big", big), ("small", small)):
+              print(name, "framework" if score(needs) >= 3 else "plain Python")
+        check: {stdout: "small plain Python", fail: "The small project should get plain Python."}
+        explain: "Frameworks pay off when there's a lot to manage. For a small script they're just overhead."
+
+- slug: lab-pipe-chain
+  title: Build prompt | model | parser
+  topic: langchain-fundamentals
+  body:
+    intro: >-
+      You'll build LangChain's core idea in plain Python: small steps that join with the | sign,
+      ending in a parser that turns a chatty reply into clean data.
+    minutes: 12
+    steps:
+      - id: step
+        say: "Write a Step class that joins with |."
+        starter: "import json\n"
+        show: |
+          class Step:
+              def __init__(self, fn):
+                  self.fn = fn
+              def __or__(self, other):
+                  return Step(lambda x: other.fn(self.fn(x)))
+              def invoke(self, x):
+                  return self.fn(x)
+        check: {expr: "(Step(lambda x: x + 1) | Step(lambda x: x * 2)).invoke(3) == 8", fail: "Joining +1 and ×2 should turn 3 into 8."}
+      - id: parts
+        say: "Create the prompt, a pretend model and a JSON parser."
+        append: "\n"
+        show: |
+          prompt = Step(lambda d: f"Extract name and city as JSON: {d['text']}")
+          model = Step(lambda p: 'Sure! {"name": "Asha", "city": "Pune"}')
+          parser = Step(lambda r: json.loads(r[r.index("{"):]))
+        check: {expr: "parser.invoke('ok {\"a\": 1}') == {'a': 1}", fail: "The parser should keep only the JSON."}
+      - id: chain
+        say: "Join them and run the chain."
+        append: "\n"
+        show: |
+          chain = prompt | model | parser
+          print(chain.invoke({"text": "I'm Asha from Pune"})["city"])
+        check: {stdout: "Pune", fail: "It should print Pune"}
+        explain: "Swap the pretend model for a real one and the rest stays the same."
+
+- slug: lab-retrieval-chain
+  title: Build a retrieval chain
+  topic: langchain-chains
+  body:
+    intro: >-
+      You'll chain a retriever, a prompt and a model so each step's output feeds the next, the
+      same shape as LangChain's retrieval chain.
+    minutes: 12
+    steps:
+      - id: retriever
+        say: "Write the retriever over three documents."
+        starter: ""
+        show: |
+          docs = ["Interns get 1 leave day a month.", "Employees get 12 casual leave days.", "Pantry opens at 9."]
+          def retriever(q):
+              words = set(q.lower().split())
+              return {"question": q, "context": [d for d in docs if words & set(d.lower().strip(".").split())]}
+        check: {expr: "len(retriever('interns leave')['context']) == 2", fail: "Two documents mention interns or leave."}
+      - id: prompt-model
+        say: "Write the prompt and a pretend model."
+        append: "\n"
+        show: |
+          prompt = lambda x: "Context:\n" + "\n".join(x["context"]) + f"\nQ: {x['question']}"
+          model = lambda p: "1 day a month" if "Interns" in p else "I don't know"
+        check: {expr: "model('Interns get 1 day') == '1 day a month'", fail: "The model should answer from the context."}
+      - id: chain
+        say: "Write chain(*steps) and run the whole thing."
+        append: "\n"
+        show: |
+          def chain(*steps):
+              def run(x):
+                  for s in steps:
+                      x = s(x)
+                  return x
+              return run
+          print(chain(retriever, prompt, model)("how many leave days for interns"))
+        check: {stdout: "1 day a month", fail: "It should print 1 day a month"}
+
+- slug: lab-state-graph
+  title: Build a tiny state graph
+  topic: langgraph-architecture
+  body:
+    intro: >-
+      You'll build LangGraph's idea from scratch: nodes that update shared state, edges that pick
+      the next node, and a loop back from the tools to the agent.
+    minutes: 15
+    steps:
+      - id: nodes
+        say: "Write an agent node and a tools node."
+        starter: ""
+        show: |
+          def agent(s):
+              return {"todo": "weather" if "c" not in s else ("convert" if "f" not in s else None)}
+
+          def tools(s):
+              return {"c": 31} if s["todo"] == "weather" else {"f": s["c"] * 9 / 5 + 32}
+        check: {expr: "agent({})['todo'] == 'weather'", fail: "With empty state the agent wants the weather."}
+      - id: edges
+        say: "Write the edges: agent goes to tools while there's work, tools always go back to agent."
+        append: "\n"
+        show: |
+          edges = {"agent": lambda s: "tools" if s["todo"] else "END", "tools": lambda s: "agent"}
+          nodes = {"agent": agent, "tools": tools}
+        check: {expr: "edges['agent']({'todo': None}) == 'END'", fail: "With nothing to do, the agent goes to END."}
+      - id: run
+        say: "Run the graph from 'agent' until END."
+        append: "\n"
+        show: |
+          state, node = {}, "agent"
+          for _ in range(10):
+              if node == "END":
+                  break
+              state = {**state, **nodes[node](state)}
+              node = edges[node](state)
+          print(round(state["f"]))
+        check: {stdout: "88", fail: "It should print 88"}
+        explain: "agent → tools → agent → tools → agent → END. That loop is what chains can't express."
+
+- slug: lab-support-workflow
+  title: Build a support workflow
+  topic: graph-workflows
+  body:
+    intro: >-
+      You'll build a fixed four-step workflow for order questions and trace a ticket through
+      every step.
+    minutes: 12
+    steps:
+      - id: steps
+        say: "Write the classify and fetch steps."
+        starter: ""
+        show: |
+          ORDERS = {"OD-77": "shipped, arrives Friday"}
+          def classify(s):
+              return {"intent": "status" if "order" in s["ticket"].lower() else "other"}
+          def fetch(s):
+              oid = next((w.strip("?") for w in s["ticket"].split() if w.startswith("OD-")), None)
+              return {"order": ORDERS.get(oid, "not found")}
+        check: {expr: "fetch({'ticket': 'my order OD-77?'}) == {'order': 'shipped, arrives Friday'}", fail: "fetch should find OD-77."}
+      - id: more
+        say: "Write the draft and check steps."
+        append: "\n"
+        show: |
+          def draft(s):
+              return {"reply": f"Your order is {s['order']}."}
+          def check(s):
+              return {"ok": "refund" not in s["reply"].lower()}
+        check: {expr: "check({'reply': 'fine'}) == {'ok': True}", fail: "A normal reply should pass the check."}
+      - id: run
+        say: "Run the workflow and print the reply."
+        append: "\n"
+        show: |
+          state = {"ticket": "Where is my order OD-77?"}
+          for step in (classify, fetch, draft, check):
+              state.update(step(state))
+          print(state["reply"], state["ok"])
+        check: {stdout: "Your order is shipped, arrives Friday. True", fail: "It should print the reply and True."}
+
+- slug: lab-partial-state
+  title: Merge partial state updates
+  topic: nodes-edges-state
+  body:
+    intro: >-
+      You'll see why nodes should return only the fields they change: returning the whole state
+      can silently undo another node's work.
+    minutes: 10
+    steps:
+      - id: state
+        say: "Start with a state and two nodes that each return only their own field."
+        starter: ""
+        show: |
+          state = {"question": "leave days?", "docs": [], "summary": ""}
+          retrieve = lambda s: {"docs": ["Casual leave is 12 days"]}
+          summarise = lambda s: {"summary": "12 days"}
+        check: {expr: "retrieve(state) == {'docs': ['Casual leave is 12 days']}", fail: "retrieve should return only docs."}
+      - id: merge
+        say: "Merge both updates into the state."
+        append: "\n"
+        show: |
+          good = {**state, **retrieve(state), **summarise(state)}
+        check: {expr: "good['docs'] and good['summary'] == '12 days'", fail: "Both fields should be filled."}
+      - id: bad
+        say: "Now a badly written node that returns the whole (old) state. Merge it last and compare."
+        append: "\n"
+        show: |
+          summarise_whole = lambda s: {**s, "summary": "12 days"}
+          bad = {**state, **retrieve(state), **summarise_whole(state)}
+          print(good["docs"], bad["docs"])
+        check: {stdout: "['Casual leave is 12 days'] []", fail: "The bad merge should lose the docs."}
+        explain: "The whole-state node copied the old empty docs over the new ones. Return only what you change."
+
+- slug: lab-router
+  title: Route requests with a conditional edge
+  topic: conditional-routing
+  body:
+    intro: >-
+      You'll classify messages, route each one to the right node, and send anything unclear to a
+      person.
+    minutes: 10
+    steps:
+      - id: route
+        say: "Write route(message)."
+        starter: ""
+        show: |
+          def route(message):
+              m = message.lower()
+              if any(w in m for w in ("charged", "refund", "invoice")):
+                  return "billing"
+              if any(w in m for w in ("crash", "error", "bug")):
+                  return "tech"
+              return "human"
+        check: {expr: "route('refund please') == 'billing'", fail: "Refunds should go to billing."}
+      - id: nodes
+        say: "Write one node per route."
+        append: "\n"
+        show: |
+          nodes = {"billing": lambda m: "Refund started.", "tech": lambda m: "Please update the app.", "human": lambda m: "Connecting you to a person."}
+        check: {expr: "set(nodes) == {'billing', 'tech', 'human'}", fail: "There should be a node for each route."}
+      - id: run
+        say: "Route three messages."
+        append: "\n"
+        show: |
+          for msg in ("I was charged twice", "App crashes on login", "Can I talk to someone?"):
+              print(route(msg), "->", nodes[route(msg)](msg))
+        check: {stdout: "human -> Connecting you to a person.", fail: "The last message should go to a human."}
+
+- slug: lab-checkpoints
+  title: Resume a run after a crash
+  topic: checkpointing
+  body:
+    intro: >-
+      You'll save state after every step, crash in the middle, and resume from the checkpoint
+      without redoing finished work.
+    minutes: 12
+    steps:
+      - id: store
+        say: "Create a checkpoint store and three steps."
+        starter: "import json\n"
+        show: |
+          saved = {}
+          steps = [lambda s: {"data": [3, 1, 2]}, lambda s: {"sorted": sorted(s["data"])}, lambda s: {"report": f"max {s['sorted'][-1]}"}]
+          ran = []
+        check: {expr: "len(steps) == 3", fail: "There should be 3 steps."}
+      - id: run
+        say: "Write run(thread, crash_after): load, run the remaining steps, save after each one."
+        append: "\n"
+        show: |
+          def run(thread, crash_after=None):
+              ck = json.loads(saved.get(thread, '{"step": 0, "state": {}}'))
+              state = ck["state"]
+              for i in range(ck["step"], len(steps)):
+                  state.update(steps[i](state))
+                  ran.append(i + 1)
+                  saved[thread] = json.dumps({"step": i + 1, "state": state})
+                  if crash_after == i + 1:
+                      return None
+              return state["report"]
+        check: {expr: "callable(run)", fail: "Define run(thread, crash_after)."}
+      - id: crash
+        say: "Run, crash after step 2, then resume."
+        append: "\n"
+        show: |
+          run("t42", crash_after=2)
+          print(run("t42"), ran)
+        check: {stdout: "max 3 [1, 2, 3]", fail: "Each step should run exactly once."}
+        explain: "Steps 1 and 2 weren't repeated after the restart. The checkpoint remembered them."
+
+- slug: lab-interrupt-resume
+  title: Interrupt, review and resume
+  topic: hitl-workflows
+  body:
+    intro: >-
+      You'll pause a graph before it sends an email, let a reviewer edit the state, and resume
+      with the fix.
+    minutes: 12
+    steps:
+      - id: nodes
+        say: "Write the draft and send nodes."
+        starter: ""
+        show: |
+          draft = lambda s: {"email": f"Refund of ₹{s['amount']} is on its way."}
+          send = lambda s: {"sent": s["email"]}
+          saved = {}
+        check: {expr: "draft({'amount': 5})['email'] == 'Refund of ₹5 is on its way.'", fail: "draft should write the email."}
+      - id: pause
+        say: "Run draft, then pause before send and save the state."
+        append: "\n"
+        show: |
+          state = {"amount": 48000}
+          state.update(draft(state))
+          saved["t1"] = state
+        check: {expr: "saved['t1']['email'] == 'Refund of ₹48000 is on its way.'", fail: "The paused state should hold the draft."}
+        explain: "Nothing has been sent. The run is waiting for a person."
+      - id: resume
+        say: "The reviewer fixes the amount; redraft and send."
+        append: "\n"
+        show: |
+          state = {**saved.pop("t1"), "amount": 4800}
+          state.update(draft(state))
+          print(send(state)["sent"])
+        check: {stdout: "Refund of ₹4800 is on its way.", fail: "The corrected email should be sent."}
+
+- slug: lab-mcp-server
+  title: Answer MCP requests
+  topic: mcp-architecture
+  body:
+    intro: >-
+      You'll write a tiny server that answers the standard MCP methods as JSON-RPC messages:
+      list the tools, call one, and reject unknown methods.
+    minutes: 12
+    steps:
+      - id: request
+        say: "Write request(id, method, params): a JSON-RPC message."
+        starter: "import json\n"
+        show: |
+          def request(id, method, params=None):
+              return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}})
+        check: {expr: "json.loads(request(1, 'tools/list'))['method'] == 'tools/list'", fail: "The message should carry the method."}
+      - id: server
+        say: "Write server(raw) for tools/list and tools/call."
+        append: "\n"
+        show: |
+          def server(raw):
+              msg = json.loads(raw)
+              if msg["method"] == "tools/list":
+                  return {"id": msg["id"], "result": {"tools": ["add_event"]}}
+              if msg["method"] == "tools/call":
+                  return {"id": msg["id"], "result": f"Added: {msg['params']['arguments']['title']}"}
+              return {"id": msg["id"], "error": "Method not found"}
+        check: {expr: "server(request(9, 'nope'))['error'] == 'Method not found'", fail: "Unknown methods should get an error."}
+      - id: talk
+        say: "Send it two requests."
+        append: "\n"
+        show: |
+          print(server(request(1, "tools/list")))
+          print(server(request(2, "tools/call", {"name": "add_event", "arguments": {"title": "Demo day"}})))
+        check: {stdout: "Added: Demo day", fail: "The tool call should add Demo day."}
+        explain: "Any MCP client could talk to this, because it speaks the standard methods."
+
+- slug: lab-mcp-client
+  title: Use several MCP servers from one client
+  topic: mcp-servers-clients
+  body:
+    intro: >-
+      You'll discover what two servers offer, build a catalogue, and route a resource read and a
+      tool call to the right server.
+    minutes: 12
+    steps:
+      - id: servers
+        say: "Define two servers: one with a tool, one with a resource."
+        starter: ""
+        show: |
+          servers = {
+              "calendar": {"tools": {"add_event": lambda title: f"added '{title}'"}, "resources": {}},
+              "files": {"tools": {}, "resources": {"agenda.pdf": "Welcome, Demos, Q&A"}},
+          }
+        check: {expr: "len(servers) == 2", fail: "There should be 2 servers."}
+      - id: discover
+        say: "Build a catalogue of who offers what."
+        append: "\n"
+        show: |
+          catalogue = {}
+          for name, s in servers.items():
+              for t in s["tools"]:
+                  catalogue[t] = name
+              for r in s["resources"]:
+                  catalogue[r] = name
+        check: {expr: "catalogue == {'add_event': 'calendar', 'agenda.pdf': 'files'}", fail: "The catalogue should map each name to its server."}
+      - id: use
+        say: "Read the agenda, then add an event with it."
+        append: "\n"
+        show: |
+          agenda = servers[catalogue["agenda.pdf"]]["resources"]["agenda.pdf"]
+          print(servers[catalogue["add_event"]]["tools"]["add_event"]("Demo day: " + agenda))
+        check: {stdout: "added 'Demo day: Welcome, Demos, Q&A'", fail: "It should add the event with the agenda."}
+
+- slug: lab-mcp-tool
+  title: Publish a tool with a schema
+  topic: tools-via-mcp
+  body:
+    intro: >-
+      You'll register a function as a tool with a description and an input schema, then check
+      calls against the schema before running them.
+    minutes: 12
+    steps:
+      - id: register
+        say: "Write a @tool decorator that records a schema."
+        starter: ""
+        show: |
+          registry = {}
+          def tool(description, **params):
+              def wrap(fn):
+                  registry[fn.__name__] = {"fn": fn, "description": description, "required": list(params)}
+                  return fn
+              return wrap
+        check: {expr: "registry == {}", fail: "Start with an empty registry."}
+      - id: weather
+        say: "Register get_weather."
+        append: "\n"
+        show: |
+          @tool("Today's weather for one city", city="string")
+          def get_weather(city):
+              return {"Pune": "31°C"}.get(city, "unknown")
+        check: {expr: "registry['get_weather']['required'] == ['city']", fail: "get_weather should require city."}
+      - id: call
+        say: "Write call(name, args) that checks required arguments, and try two calls."
+        append: "\n"
+        show: |
+          def call(name, args):
+              missing = [p for p in registry[name]["required"] if p not in args]
+              return f"error: missing {missing}" if missing else registry[name]["fn"](**args)
+          print(call("get_weather", {"city": "Pune"}), "|", call("get_weather", {"location": "Pune"}))
+        check: {stdout: "31°C | error: missing ['city']", fail: "It should print 31°C | error: missing ['city']"}
+
+- slug: lab-agent-team
+  title: Build a researcher, writer and reviewer
+  topic: multi-agent-systems
+  body:
+    intro: >-
+      You'll build three specialist agents that hand work to each other, and see the reviewer
+      catch the writer's mistake.
+    minutes: 12
+    steps:
+      - id: research
+        say: "The researcher returns facts."
+        starter: ""
+        show: |
+          def researcher():
+              return {"embedding cost": "₹0.20", "rerank latency": "120 ms"}
+        check: {expr: "researcher()['rerank latency'] == '120 ms'", fail: "The researcher should return two facts."}
+      - id: write
+        say: "The writer turns facts into a draft, and gets one wrong."
+        append: "\n"
+        show: |
+          def writer(facts):
+              lines = [f"{k}: {v}" for k, v in facts.items()]
+              lines[0] = lines[0].replace("₹0.20", "₹2")
+              return "\n".join(lines)
+        check: {expr: "'₹2' in writer(researcher())", fail: "The writer should make the mistake."}
+      - id: review
+        say: "The reviewer checks each fact against the draft."
+        append: "\n"
+        show: |
+          facts = researcher()
+          draft = writer(facts)
+          wrong = [k for k, v in facts.items() if f"{k}: {v}" not in draft]
+          print("approved" if not wrong else f"fix: {wrong}")
+        check: {stdout: "fix: ['embedding cost']", fail: "The reviewer should flag the embedding cost."}
+
+- slug: lab-supervisor
+  title: Orchestrate workers with a supervisor
+  topic: agent-orchestration
+  body:
+    intro: >-
+      You'll write a supervisor that hands tasks to workers, combines their results, and works out
+      how much time running them in parallel saves.
+    minutes: 10
+    steps:
+      - id: workers
+        say: "Write three workers that each return a result and a time in seconds."
+        starter: ""
+        show: |
+          workers = {
+              "flights": lambda city: (f"flight to {city}", 4),
+              "hotels": lambda city: (f"hotel in {city}", 3),
+              "sights": lambda city: (f"3 sights in {city}", 2),
+          }
+        check: {expr: "workers['hotels']('Jaipur') == ('hotel in Jaipur', 3)", fail: "Each worker returns (result, seconds)."}
+      - id: gather
+        say: "The supervisor runs every worker and collects the results."
+        append: "\n"
+        show: |
+          results = {name: w("Jaipur") for name, w in workers.items()}
+          plan = [r for r, _ in results.values()]
+          times = [t for _, t in results.values()]
+        check: {expr: "len(plan) == 3 and sum(times) == 9", fail: "Three results, 9 seconds in total."}
+      - id: time
+        say: "Compare one-after-another with parallel."
+        append: "\n"
+        show: 'print(plan, "sequential", sum(times), "s | parallel", max(times), "s")'
+        check: {stdout: "sequential 9 s | parallel 4 s", fail: "It should print sequential 9 s | parallel 4 s"}
+        explain: "Independent tasks in parallel take only as long as the slowest one."

@@ -1,0 +1,500 @@
+# Extra parts for World 6 (part 2): checkpointing, human steps, MCP and multi-agent systems.
+# Plain-Python versions of each idea, so they run in the browser.
+
+- topic: checkpointing
+  try_scene:
+    engine: flow
+    title: What happens when the server restarts?
+    track: [Step 1, Step 2, Crash, Resume]
+    actors:
+      - {id: n1, label: Fetch data, icon: db, x: 10, y: 50}
+      - {id: n2, label: Analyse, icon: cpu, x: 37, y: 50}
+      - {id: ckpt, label: Checkpoint store, icon: lock, x: 64, y: 24}
+      - {id: n3, label: Write report, icon: doc, x: 88, y: 64}
+    switches:
+      - {id: ckpt, label: Checkpoints, label_on: "ON · save state after every node", label_off: "OFF · state only in memory", track: 2, actor: ckpt}
+    steps:
+      - {at: 0, active: [n1], notes: {n1: "done · 4 min"}, caption: "Step 1 fetches data. It took 4 minutes."}
+      - {at: 1, from: n1, to: n2, packet: "data", tone: ask, notes: {n2: "done · 6 min"}, caption: "Step 2 analyses it, another 6 minutes."}
+      - {at: 2, when: ckpt, from: n2, to: ckpt, packet: "saved after step 2", tone: good, notes: {ckpt: "thread 42 · step 2"}, caption: "After each node, the state is saved under the run's thread ID. Then the server restarts."}
+      - {at: 2, when: "!ckpt", active: [n2], tone: bad, notes: {n2: "server restarted · state lost"}, caption: "The server restarts. The state was only in memory."}
+      - {at: 3, when: ckpt, from: ckpt, to: n3, packet: "resume at step 3", tone: good, caption: "The run picks up from the last checkpoint. Nothing is redone."}
+      - {at: 3, when: "!ckpt", from: n1, to: n3, packet: "start again from step 1", tone: bad, caption: "Ten minutes of work is lost and everything restarts. Checkpoints make long runs safe."}
+  code:
+    file: checkpoint.py
+    source: |
+      import json
+
+      saved = {}   # stands in for a database: thread_id -> JSON
+
+      def save(thread, step, state):
+          saved[thread] = json.dumps({"step": step, "state": state})
+
+      def load(thread):
+          if thread not in saved:
+              return 0, {}
+          data = json.loads(saved[thread])
+          return data["step"], data["state"]
+
+      steps = [
+          lambda s: {"data": [3, 1, 2]},
+          lambda s: {"sorted": sorted(s["data"])},
+          lambda s: {"report": f"min {s['sorted'][0]}, max {s['sorted'][-1]}"},
+      ]
+
+      def run(thread, crash_after=None):
+          start, state = load(thread)
+          for i in range(start, len(steps)):
+              state.update(steps[i](state))
+              save(thread, i + 1, state)
+              print(f"  step {i + 1} done")
+              if crash_after == i + 1:
+                  print("  crash!")
+                  return None
+          return state["report"]
+
+      print("first run:"); run("t42", crash_after=2)
+      print("after restart:"); print(run("t42"))
+    notes:
+      3: ["A store that survives restarts (a database in real apps).", "Checkpointer backend."]
+      5: ["After every step, save where we are and the state.", "Persist (step, state) per thread."]
+      8: ["On start, load the last checkpoint for this run.", "Restore from checkpoint."]
+      21: ["Start from the saved step, not from the beginning.", "Resume semantics."]
+      24: ["Save straight after each step.", "Checkpoint after every node."]
+      31: ["The first run crashes after step 2.", "Simulated failure."]
+      32: ["The restart only runs step 3.", "No repeated work."]
+  exercise:
+    prompt: 'Write resume(saved, thread, steps). saved maps a thread ID to {"step": n, "state": dict}. Load it (or start at step 0 with {} if missing), run the remaining steps (each returns a dict to merge into state), saving {"step", "state"} after each one, and return the final state.'
+    starter: |
+      def resume(saved, thread, steps):
+          state = {}
+          for step in steps:
+              state.update(step(state))
+          return state
+    tests: |
+      calls = []
+      steps = [lambda s: calls.append("a") or {"a": 1}, lambda s: calls.append("b") or {"b": 2}]
+      saved = {"t1": {"step": 1, "state": {"a": 1}}}
+      assert resume(saved, "t1", steps) == {"a": 1, "b": 2}, "Finish the run from the checkpoint."
+      assert calls == ["b"], "Don't redo the step that was already saved."
+      assert saved["t1"]["step"] == 2, "Save progress after each step."
+      assert resume({}, "new", steps) == {"a": 1, "b": 2}, "A new thread starts at step 0."
+    solution: |
+      def resume(saved, thread, steps):
+          ck = saved.get(thread, {"step": 0, "state": {}})
+          step, state = ck["step"], dict(ck["state"])
+          for i in range(step, len(steps)):
+              state.update(steps[i](state))
+              saved[thread] = {"step": i + 1, "state": dict(state)}
+          return state
+
+- topic: hitl-workflows
+  try_scene:
+    engine: flow
+    title: Can a person fix the draft before it's sent?
+    track: [Draft, Interrupt, Human edit, Send]
+    actors:
+      - {id: draft, label: Draft node, icon: doc, x: 10, y: 50}
+      - {id: pause, label: Interrupt, icon: lock, x: 38, y: 50}
+      - {id: human, label: Reviewer, icon: person, x: 64, y: 22}
+      - {id: send, label: Send node, icon: chat, x: 88, y: 64}
+    switches:
+      - {id: interrupt, label: Interrupt before send, label_on: "ON · pause for review", label_off: "OFF · send straight away", track: 1, actor: pause}
+    steps:
+      - {at: 0, active: [draft], notes: {draft: "'Your refund of ₹48,000…'"}, caption: "The draft node writes a customer email. The amount is wrong."}
+      - {at: 1, when: interrupt, from: draft, to: pause, packet: "state saved · paused", tone: good, caption: "The graph stops before the send node and saves its state."}
+      - {at: 1, when: "!interrupt", from: draft, to: send, packet: "send now", tone: bad, caption: "No interrupt: it goes straight to send."}
+      - {at: 2, when: interrupt, from: pause, to: human, packet: "review draft", tone: ask, notes: {human: "edits ₹48,000 → ₹4,800"}, caption: "A reviewer reads the draft and edits the amount in the state."}
+      - {at: 2, when: "!interrupt", active: [send], tone: bad, notes: {send: "wrong amount sent"}, caption: "The customer gets the wrong amount."}
+      - {at: 3, when: interrupt, from: human, to: send, packet: "resume with edits", tone: good, caption: "The graph resumes from the saved state, with the fix. Interrupt, review, resume."}
+      - {at: 3, when: "!interrupt", active: [draft], tone: bad, caption: "Too late to fix. Pause before nodes with side effects."}
+  code:
+    file: interrupt.py
+    source: |
+      saved = {}
+
+      def draft(state):
+          return {"email": f"Your refund of ₹{state['amount']} is on its way."}
+
+      def send(state):
+          return {"sent": state["email"]}
+
+      def run(thread, state, interrupt_before="send"):
+          for name, node in (("draft", draft), ("send", send)):
+              if name == interrupt_before and not state.get("approved"):
+                  saved[thread] = (name, state)
+                  return "paused before " + name
+              state = {**state, **node(state)}
+          return state["sent"]
+
+      def resume(thread, edits):
+          name, state = saved.pop(thread)
+          state = {**state, **edits, "approved": True}
+          if "amount" in edits:
+              state.update(draft(state))
+          return send(state)["sent"]
+
+      print(run("t1", {"amount": 48000}))
+      print("reviewer sees:", saved["t1"][1]["email"])
+      print(resume("t1", {"amount": 4800}))
+    notes:
+      9: ["Run the nodes, but stop before the risky one.", "interrupt_before a node."]
+      11: ["Not approved yet: save the state and pause.", "Persist and halt."]
+      17: ["A person resumes the run, maybe with edits.", "Resume with updated state."]
+      19: ["Apply the edits and mark it approved.", "Human-provided state update."]
+      21: ["The amount changed, so redraft the email.", "Recompute dependent fields."]
+      24: ["The first run pauses.", "Interrupted."]
+      25: ["The reviewer sees the wrong amount.", "Review step."]
+      26: ["Resumed with the fix: the right email is sent.", "Resumed run."]
+  exercise:
+    prompt: 'Write step(state, risky). If risky is True and state has no "approved": True, return ("paused", state) without running anything. Otherwise return ("done", state merged with {"sent": True}).'
+    starter: |
+      def step(state, risky):
+          return ("done", {**state, "sent": True})
+    tests: |
+      assert step({"amount": 100}, False) == ("done", {"amount": 100, "sent": True}), "Safe steps run."
+      assert step({"amount": 48000}, True) == ("paused", {"amount": 48000}), "Risky steps pause."
+      assert step({"amount": 4800, "approved": True}, True) == ("done", {"amount": 4800, "approved": True, "sent": True}), "Approved risky steps run."
+    solution: |
+      def step(state, risky):
+          if risky and not state.get("approved"):
+              return ("paused", state)
+          return ("done", {**state, "sent": True})
+
+- topic: mcp-architecture
+  try_scene:
+    engine: flow
+    title: Why a standard plug for tools?
+    track: [App, Protocol, Servers]
+    actors:
+      - {id: app, label: AI app (client), icon: brain, x: 12, y: 50}
+      - {id: mcp, label: MCP, icon: layers, x: 46, y: 50}
+      - {id: s1, label: Calendar server, icon: clock, x: 84, y: 22}
+      - {id: s2, label: Files server, icon: folder, x: 84, y: 78}
+    switches:
+      - {id: mcp, label: Use MCP, label_on: "ON · one protocol for every server", label_off: "OFF · custom code per tool", track: 1, actor: mcp}
+    steps:
+      - {at: 0, active: [app], notes: {app: "needs calendar + files"}, caption: "Your AI app needs a calendar tool and a files tool."}
+      - {at: 1, when: mcp, from: app, to: mcp, packet: "tools/list", tone: good, notes: {mcp: "same messages for all"}, caption: "With MCP, the app speaks one protocol: list tools, call a tool, read a resource."}
+      - {at: 1, when: "!mcp", active: [app], tone: bad, notes: {app: "2 custom integrations"}, caption: "Without a standard, you write separate glue code for each tool, in each app."}
+      - {at: 2, when: mcp, from: mcp, to: s1, packet: "tools/call create_event", tone: good, caption: "Any MCP server plugs in the same way, whoever wrote it."}
+      - {at: 2, when: mcp, from: mcp, to: s2, packet: "resources/read report.pdf", tone: good, caption: "Add a server and the app can use it with no new code."}
+      - {at: 2, when: "!mcp", from: app, to: s1, packet: "custom API #1", tone: bad, caption: "Each new tool means more custom code, and it only works in this one app."}
+  code:
+    file: mcp_messages.py
+    source: |
+      import json
+
+      # MCP messages are JSON-RPC: a method name, parameters and an id.
+      def request(id, method, params=None):
+          return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}})
+
+      # A tiny server: answers the standard methods.
+      TOOLS = [{"name": "add_event", "description": "Add a calendar event", "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}}}}]
+
+      def server(raw):
+          msg = json.loads(raw)
+          if msg["method"] == "tools/list":
+              result = {"tools": TOOLS}
+          elif msg["method"] == "tools/call":
+              title = msg["params"]["arguments"]["title"]
+              result = {"content": [{"type": "text", "text": f"Added: {title}"}]}
+          else:
+              return json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
+          return json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+      print(server(request(1, "tools/list")))
+      print(server(request(2, "tools/call", {"name": "add_event", "arguments": {"title": "Demo day"}})))
+      print(server(request(3, "tools/delete")))
+    notes:
+      3: ["MCP messages use JSON-RPC: method, params and an id.", "JSON-RPC 2.0 framing."]
+      8: ["A tool is described by a name, a description and an input schema.", "Tool definition with JSON Schema."]
+      12: ["tools/list: 'what can you do?'", "Discovery."]
+      14: ["tools/call: 'run this tool with these arguments'.", "Invocation."]
+      18: ["Unknown methods get a standard error.", "JSON-RPC method-not-found error."]
+  exercise:
+    prompt: 'Write handle(msg). msg is a dict with "id" and "method". For "tools/list" return {"id": id, "result": {"tools": ["add_event"]}}. For any other method return {"id": id, "error": "Method not found"}.'
+    starter: |
+      def handle(msg):
+          return {"id": msg["id"], "result": {"tools": ["add_event"]}}
+    tests: |
+      assert handle({"id": 1, "method": "tools/list"}) == {"id": 1, "result": {"tools": ["add_event"]}}, "List the tools."
+      assert handle({"id": 7, "method": "tools/delete"}) == {"id": 7, "error": "Method not found"}, "Unknown methods get an error."
+    solution: |
+      def handle(msg):
+          if msg["method"] == "tools/list":
+              return {"id": msg["id"], "result": {"tools": ["add_event"]}}
+          return {"id": msg["id"], "error": "Method not found"}
+
+- topic: mcp-servers-clients
+  try_scene:
+    engine: flow
+    title: How does one client use many servers?
+    track: [Client, Discover, Pick, Call]
+    actors:
+      - {id: client, label: Client, icon: brain, x: 12, y: 50}
+      - {id: cal, label: Calendar server, icon: clock, x: 52, y: 20}
+      - {id: files, label: Files server, icon: folder, x: 52, y: 80}
+      - {id: out, label: Answer, icon: chat, x: 88, y: 50}
+    switches:
+      - {id: discover, label: Discover tools first, label_on: "ON · ask each server what it offers", label_off: "OFF · guess tool names", track: 1, actor: client}
+    steps:
+      - {at: 0, active: [client], notes: {client: "'Add Demo day and attach the agenda'"}, caption: "The request needs a calendar action and a file."}
+      - {at: 1, when: discover, from: client, to: cal, packet: "tools/list", tone: good, notes: {cal: "add_event"}, caption: "The client asks each server what it offers. Calendar has add_event."}
+      - {at: 1, when: discover, from: client, to: files, packet: "resources/list", tone: good, notes: {files: "agenda.pdf"}, caption: "Files offers agenda.pdf as a resource."}
+      - {at: 1, when: "!discover", from: client, to: cal, packet: "create_meeting()?", tone: bad, notes: {cal: "unknown tool"}, caption: "Without discovery, the client guesses a tool name that doesn't exist."}
+      - {at: 2, when: discover, from: files, to: client, packet: "agenda.pdf contents", tone: good, caption: "It reads the agenda from the files server."}
+      - {at: 3, when: discover, from: cal, to: out, packet: "Added Demo day + agenda", tone: good, caption: "Then calls add_event with the agenda. Discover first, then call."}
+      - {at: 3, when: "!discover", from: cal, to: out, packet: "error", tone: bad, caption: "The call fails. Servers tell you what they offer; ask them."}
+  code:
+    file: client.py
+    source: |
+      # Two servers, each listing what it offers: tools (actions) and resources (data).
+      servers = {
+          "calendar": {"tools": {"add_event": lambda title: f"event '{title}' added"}, "resources": {}},
+          "files": {"tools": {}, "resources": {"agenda.pdf": "1. Welcome 2. Demos 3. Q&A"}},
+      }
+
+      def discover():
+          # Build one catalogue: which server has which tool or resource.
+          catalogue = {}
+          for name, s in servers.items():
+              for tool in s["tools"]:
+                  catalogue[tool] = (name, "tool")
+              for res in s["resources"]:
+                  catalogue[res] = (name, "resource")
+          return catalogue
+
+      catalogue = discover()
+      print(catalogue)
+
+      server, _ = catalogue["agenda.pdf"]
+      agenda = servers[server]["resources"]["agenda.pdf"]
+      server, _ = catalogue["add_event"]
+      print(servers[server]["tools"]["add_event"]("Demo day: " + agenda))
+    notes:
+      2: ["Each server offers tools, resources, or both.", "Server capabilities."]
+      7: ["The client asks every server what it offers.", "Capability discovery across servers."]
+      11: ["Tools are actions it can run.", "Tools."]
+      13: ["Resources are data it can read.", "Resources."]
+      20: ["Find which server has the agenda, then read it.", "Route a resource read."]
+      22: ["Find which server has add_event, then call it.", "Route a tool call."]
+  exercise:
+    prompt: 'Write find(servers, name). servers maps a server name to {"tools": [...], "resources": [...]}. Return (server_name, "tool") or (server_name, "resource") for the first server that offers name, or None.'
+    starter: |
+      def find(servers, name):
+          return None
+    tests: |
+      servers = {"calendar": {"tools": ["add_event"], "resources": []}, "files": {"tools": [], "resources": ["agenda.pdf"]}}
+      assert find(servers, "add_event") == ("calendar", "tool"), "Find a tool."
+      assert find(servers, "agenda.pdf") == ("files", "resource"), "Find a resource."
+      assert find(servers, "delete_all") is None, "Unknown names give None."
+    solution: |
+      def find(servers, name):
+          for server, offers in servers.items():
+              if name in offers["tools"]:
+                  return (server, "tool")
+              if name in offers["resources"]:
+                  return (server, "resource")
+          return None
+
+- topic: tools-via-mcp
+  try_scene:
+    engine: flow
+    title: Why describe the tool's inputs?
+    track: [Register, Discover, Call, Result]
+    actors:
+      - {id: server, label: Your MCP server, icon: server, x: 12, y: 50}
+      - {id: agent, label: Agent, icon: brain, x: 46, y: 50}
+      - {id: call, label: Tool call, icon: wrench, x: 70, y: 50}
+      - {id: out, label: Result, icon: check, x: 92, y: 50}
+    switches:
+      - {id: schema, label: Input schema, label_on: "ON · city: string, required", label_off: "OFF · no description of inputs", track: 0, actor: server}
+    steps:
+      - {at: 0, when: schema, active: [server], tone: good, notes: {server: "get_weather(city: string)"}, caption: "You register get_weather with a description and an input schema: city, a required string."}
+      - {at: 0, when: "!schema", active: [server], tone: bad, notes: {server: "get_weather(?)"}, caption: "You register get_weather with no input schema."}
+      - {at: 1, from: server, to: agent, packet: "tools/list", tone: ask, caption: "The agent discovers the tool."}
+      - {at: 2, when: schema, from: agent, to: call, packet: "{city: 'Pune'}", tone: good, caption: "It knows exactly what to send."}
+      - {at: 2, when: "!schema", from: agent, to: call, packet: "{location: 'Pune, IN'}", tone: bad, caption: "It has to guess the argument name, and guesses wrong."}
+      - {at: 3, when: schema, from: call, to: out, packet: "Pune: 31°C", tone: good, caption: "Write the tool once, describe it well, and any MCP agent can use it."}
+      - {at: 3, when: "!schema", from: call, to: out, packet: "error: missing city", tone: bad, caption: "The call fails. The schema is the tool's instruction manual."}
+  code:
+    file: tiny_mcp_server.py
+    source: |
+      import json
+
+      registry = {}
+
+      def tool(description, **params):
+          # A decorator that registers a function as a tool with an input schema.
+          def wrap(fn):
+              registry[fn.__name__] = {
+                  "fn": fn,
+                  "spec": {"name": fn.__name__, "description": description,
+                           "inputSchema": {"type": "object", "properties": {p: {"type": t} for p, t in params.items()},
+                                           "required": list(params)}},
+              }
+              return fn
+          return wrap
+
+      @tool("Today's weather for one city", city="string")
+      def get_weather(city):
+          return {"Pune": "31°C", "Chennai": "33°C"}.get(city, "unknown")
+
+      def call(name, arguments):
+          spec = registry[name]["spec"]["inputSchema"]
+          missing = [p for p in spec["required"] if p not in arguments]
+          if missing:
+              return {"isError": True, "content": f"missing: {', '.join(missing)}"}
+          return {"content": registry[name]["fn"](**arguments)}
+
+      print(json.dumps([r["spec"] for r in registry.values()]))
+      print(call("get_weather", {"city": "Pune"}))
+      print(call("get_weather", {"location": "Pune"}))
+    notes:
+      5: ["@tool turns a normal function into an MCP-style tool.", "Registration decorator (like FastMCP's @mcp.tool)."]
+      10: ["The input schema says which arguments it takes and their types.", "JSON Schema for inputs."]
+      17: ["Register get_weather with a description and its input.", "Tool definition."]
+      21: ["Calls are checked against the schema first.", "Server-side validation."]
+      23: ["A missing argument gets a clear error, not a crash.", "isError result."]
+      28: ["What tools/list would return.", "Discovery payload."]
+  exercise:
+    prompt: 'Write validate(schema, arguments). schema has a "required" list. Return a list of the required names missing from arguments, in schema order; an empty list means the call is valid.'
+    starter: |
+      def validate(schema, arguments):
+          return []
+    tests: |
+      schema = {"required": ["city", "units"]}
+      assert validate(schema, {"city": "Pune", "units": "C"}) == [], "Nothing missing."
+      assert validate(schema, {"location": "Pune"}) == ["city", "units"], "Both are missing."
+      assert validate({"required": []}, {}) == [], "No required arguments."
+    solution: |
+      def validate(schema, arguments):
+          return [p for p in schema["required"] if p not in arguments]
+
+- topic: multi-agent-systems
+  try_scene:
+    engine: flow
+    title: Why split the work between specialists?
+    track: [Task, Researcher, Writer, Reviewer]
+    actors:
+      - {id: task, label: Task, icon: doc, x: 10, y: 50}
+      - {id: res, label: Researcher, icon: search, x: 37, y: 50}
+      - {id: wri, label: Writer, icon: chat, x: 64, y: 50}
+      - {id: rev, label: Reviewer, icon: shield, x: 90, y: 50}
+    switches:
+      - {id: review, label: Reviewer agent, label_on: "ON · a second agent checks the facts", label_off: "OFF · the writer's draft goes out", track: 3, actor: rev}
+    steps:
+      - {at: 0, active: [task], notes: {task: "blog post on RAG costs"}, caption: "The task: a short blog post about the cost of RAG."}
+      - {at: 1, from: task, to: res, packet: "find facts", tone: ask, notes: {res: "5 facts with sources"}, caption: "The researcher only gathers facts, with sources."}
+      - {at: 2, from: res, to: wri, packet: "facts", tone: ask, notes: {wri: "draft · 1 number is wrong"}, caption: "The writer only writes. One number in the draft is off by 10×."}
+      - {at: 3, when: review, from: wri, to: rev, packet: "draft", tone: good, notes: {rev: "fixes ₹2 → ₹0.20"}, caption: "The reviewer checks every claim against the researcher's sources and catches the mistake."}
+      - {at: 3, when: "!review", active: [wri], tone: bad, notes: {wri: "published with an error"}, caption: "With no reviewer, the post goes out with the wrong number."}
+  code:
+    file: team.py
+    source: |
+      facts = {"embedding cost": "₹0.20 per 1,000 chunks", "rerank latency": "120 ms"}
+
+      def researcher(topic):
+          return {k: v for k, v in facts.items() if any(w in k for w in topic.split())}
+
+      def writer(found):
+          lines = [f"- {k}: {v}" for k, v in found.items()]
+          lines[0] = lines[0].replace("₹0.20", "₹2")   # a writing mistake
+          return "\n".join(lines)
+
+      def reviewer(draft, found):
+          problems = [k for k, v in found.items() if f"{k}: {v}" not in draft]
+          return "approved" if not problems else f"fix: {problems}"
+
+      found = researcher("embedding rerank")
+      draft = writer(found)
+      print(draft)
+      print(reviewer(draft, found))
+    notes:
+      3: ["The researcher only collects facts.", "Specialist agent 1."]
+      6: ["The writer only writes, and makes a mistake.", "Specialist agent 2."]
+      11: ["The reviewer checks the draft against the facts.", "Verifier agent."]
+      15: ["Each agent's output is the next agent's input.", "Hand-offs between agents."]
+      18: ["The reviewer catches the wrong number.", "Cross-checking improves reliability."]
+  exercise:
+    prompt: 'Write review(draft, facts). facts maps a name to its correct value. Return "approved" if every "name: value" appears in draft, otherwise return the list of names whose correct line is missing.'
+    starter: |
+      def review(draft, facts):
+          return "approved"
+    tests: |
+      facts = {"embedding cost": "₹0.20", "latency": "120 ms"}
+      assert review("embedding cost: ₹0.20\nlatency: 120 ms", facts) == "approved", "All facts correct."
+      assert review("embedding cost: ₹2\nlatency: 120 ms", facts) == ["embedding cost"], "Report the wrong fact."
+    solution: |
+      def review(draft, facts):
+          missing = [k for k, v in facts.items() if f"{k}: {v}" not in draft]
+          return "approved" if not missing else missing
+
+- topic: agent-orchestration
+  try_scene:
+    engine: flow
+    title: Why run independent tasks in parallel?
+    track: [Supervisor, Workers, Combine]
+    actors:
+      - {id: sup, label: Supervisor, icon: brain, x: 12, y: 50}
+      - {id: w1, label: Flights worker, icon: search, x: 50, y: 20}
+      - {id: w2, label: Hotels worker, icon: home, x: 50, y: 80}
+      - {id: out, label: Combined plan, icon: list, x: 88, y: 50}
+    switches:
+      - {id: par, label: Run in parallel, label_on: "ON · both workers at once", label_off: "OFF · one after the other", track: 1, actor: sup}
+    steps:
+      - {at: 0, active: [sup], notes: {sup: "split: flights + hotels"}, caption: "The supervisor splits the trip into two independent tasks."}
+      - {at: 1, when: par, from: sup, to: w1, packet: "find flights", tone: good, caption: "Both workers start at the same time…"}
+      - {at: 1, when: par, from: sup, to: w2, packet: "find hotels", tone: good, notes: {w2: "4 s"}, caption: "…because neither needs the other's answer."}
+      - {at: 1, when: "!par", from: sup, to: w1, packet: "find flights (4 s)", tone: bad, notes: {w1: "then hotels: 4 s more"}, caption: "One after the other: flights first, then hotels."}
+      - {at: 2, when: par, from: w1, to: out, packet: "done in 4 s", tone: good, caption: "The supervisor combines both results. Total: 4 seconds."}
+      - {at: 2, when: "!par", from: w1, to: out, packet: "done in 8 s", tone: bad, caption: "Total: 8 seconds. Independent tasks should run in parallel."}
+  code:
+    file: supervisor.py
+    source: |
+      # Each worker reports its result and how long it took (simulated seconds).
+      def flights(city):
+          return f"flight to {city}: ₹6,200", 4
+
+      def hotels(city):
+          return f"hotel in {city}: ₹7,900", 3
+
+      def sights(city):
+          return f"3 sights in {city}", 2
+
+      def supervisor(city, workers, parallel):
+          results, times = [], []
+          for work in workers:
+              result, seconds = work(city)
+              results.append(result)
+              times.append(seconds)
+          # In parallel the slowest worker decides; one after another the times add up.
+          took = max(times) if parallel else sum(times)
+          return results, f"{took} s"
+
+      team = [flights, hotels, sights]
+      print(supervisor("Jaipur", team, parallel=False))
+      print(supervisor("Jaipur", team, parallel=True))
+    notes:
+      2: ["Each worker is a specialist that returns a result and a time.", "Worker agents (simulated latency)."]
+      11: ["The supervisor hands out the tasks and combines the results.", "Orchestrator."]
+      13: ["Collect every worker's result.", "Fan-out and gather."]
+      18: ["Parallel: the slowest worker decides. Sequential: times add up.", "Latency of parallel vs sequential execution."]
+      22: ["One after another: 4 + 3 + 2 = 9 s.", "Sequential baseline."]
+      23: ["In parallel: 4 s, the slowest worker.", "Parallel fan-out."]
+  exercise:
+    prompt: 'Write total_time(tasks, parallel). tasks is a list of durations in seconds. In parallel the total is the longest task; one after another it is the sum. Return 0 for no tasks.'
+    starter: |
+      def total_time(tasks, parallel):
+          return sum(tasks)
+    tests: |
+      assert total_time([4, 4], True) == 4, "In parallel, the slowest task decides."
+      assert total_time([4, 4], False) == 8, "One after another, they add up."
+      assert total_time([1, 5, 2], True) == 5, "Longest of three."
+      assert total_time([], True) == 0, "No tasks take no time."
+    solution: |
+      def total_time(tasks, parallel):
+          if not tasks:
+              return 0
+          return max(tasks) if parallel else sum(tasks)
