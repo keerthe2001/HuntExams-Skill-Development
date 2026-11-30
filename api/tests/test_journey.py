@@ -179,9 +179,9 @@ async def test_labs_and_events(client: AsyncClient) -> None:
     )
     assert ex.json()["xp"] == 30
     none = await client.post(
-        "/api/events", json={"kind": "code_exercise_passed", "topic": "how-llms-work"}
+        "/api/events", json={"kind": "code_exercise_passed", "topic": "no-such-topic"}
     )
-    assert none.status_code == 400
+    assert none.status_code == 404
 
 
 async def test_diagnostic_tests_out(app, client: AsyncClient) -> None:  # type: ignore[no-untyped-def]
@@ -376,3 +376,50 @@ async def test_content_sync_unpublishes_removed_topics_and_keeps_admin_edits(app
         assert (
             await db.scalar(select(Topic).where(Topic.slug == "intro-to-llms"))
         ).title != "Admin's edited title"
+
+
+def test_every_topic_has_try_build_exercise_and_lab() -> None:
+    from pathlib import Path
+
+    from app.content import check_content_tree, load_content_tree
+
+    tree = load_content_tree(Path(__file__).parent.parent / "content")
+    assert check_content_tree(tree) == []
+    labs = {lab["topic"] for lab in tree["labs"]}
+    for level in tree["levels"]:
+        for t in level["topics"]:
+            b = t["body"]
+            has_try = b.get("try_scene") or any(s.get("switches") for s in b["scenes"])
+            assert has_try and b.get("code") and b.get("exercise"), t["slug"]
+            assert t["slug"] in labs, t["slug"]
+
+
+def test_extras_fill_gaps_but_never_override(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import shutil
+    from pathlib import Path
+
+    from app.content import load_content_tree
+
+    src = Path(__file__).parent.parent / "content"
+    root = tmp_path / "content"
+    shutil.copytree(src, root, ignore=shutil.ignore_patterns("extras"))
+    (root / "extras").mkdir()
+    (root / "extras" / "x.yaml").write_text(
+        "- topic: tokens-and-tokenization\n"
+        "  code: {file: other.py, source: 'print(1)'}\n"
+        "  exercise: {prompt: p, starter: s, tests: t, solution: s}\n"
+    )
+    t = next(
+        t
+        for lv in load_content_tree(root)["levels"]
+        for t in lv["topics"]
+        if t["slug"] == "tokens-and-tokenization"
+    )
+    assert t["body"]["code"]["file"] == "tokens.py"  # the lesson's own code wins
+    assert t["body"]["exercise"]["prompt"] != "p"
+    (root / "extras" / "x.yaml").write_text("- topic: no-such-topic\n  code: {source: x}\n")
+    try:
+        load_content_tree(root)
+        raise AssertionError("unknown topics in extras must fail loudly")
+    except ValueError as e:
+        assert "no-such-topic" in str(e)

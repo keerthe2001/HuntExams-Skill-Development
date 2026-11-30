@@ -1,0 +1,648 @@
+# Extra parts for the Capstone. Every topic builds one piece of the same running example:
+# a scholarship help desk that answers from real rules, checks eligibility and opens tickets.
+
+- topic: capstone-ingestion
+  try_scene:
+    engine: flow
+    title: Why a narrow, real domain?
+    track: [Pick domain, Ingest, Chunks, Answers]
+    actors:
+      - {id: dom, label: Your domain, icon: flask, x: 10, y: 50}
+      - {id: ing, label: Ingest + clean, icon: filter, x: 38, y: 50}
+      - {id: chunks, label: Chunks, icon: layers, x: 64, y: 50}
+      - {id: out, label: Answers, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: narrow, label: Narrow real domain, label_on: "ON · state scholarship rules (40 pages)", label_off: "OFF · 'all of education' (random web pages)", track: 0, actor: dom}
+    steps:
+      - {at: 0, when: narrow, active: [dom], tone: good, notes: {dom: "scholarship rules 2024"}, caption: "You pick one real set of documents students actually ask about: the 2024 scholarship rules."}
+      - {at: 0, when: "!narrow", active: [dom], tone: bad, notes: {dom: "'education' in general"}, caption: "You pick a vague domain and scrape random education pages."}
+      - {at: 1, when: narrow, from: dom, to: ing, packet: "40 pages · 1 source", tone: good, caption: "Ingestion is clean: one trusted source, consistent format."}
+      - {at: 1, when: "!narrow", from: dom, to: ing, packet: "3,000 pages · 200 sources", tone: bad, caption: "Thousands of pages with conflicting, outdated information."}
+      - {at: 2, when: narrow, from: ing, to: chunks, packet: "312 chunks", tone: good, notes: {chunks: "every chunk relevant"}, caption: "Every chunk is relevant and you can check it."}
+      - {at: 2, when: "!narrow", from: ing, to: chunks, packet: "41,000 chunks", tone: bad, notes: {chunks: "mostly noise"}, caption: "Most chunks are noise."}
+      - {at: 3, when: narrow, from: chunks, to: out, packet: "correct, cited answers", tone: good, caption: "You can test it on 30 real questions and prove it works. That's a portfolio project."}
+      - {at: 3, when: "!narrow", from: chunks, to: out, packet: "vague answers", tone: bad, caption: "Vague answers, and no way to prove quality. Narrow and real beats broad and vague."}
+  code:
+    file: ingest.py
+    source: |
+      import re
+
+      raw_pages = {
+          "rules-2024.pdf#p1": "STATE SCHOLARSHIP RULES 2024  Page 1\nFamily income must be below ₹2,50,000 a year.\nStudents need 60% marks in the last exam.",
+          "rules-2024.pdf#p2": "STATE SCHOLARSHIP RULES 2024  Page 2\nApply by 31 October.\nThe award is ₹12,000 a year.",
+      }
+
+      def clean(text):
+          text = re.sub(r"STATE SCHOLARSHIP RULES 2024\s+Page \d+", "", text)
+          return re.sub(r"[ \t]+", " ", text).strip()
+
+      chunks = []
+      for source, text in raw_pages.items():
+          for n, line in enumerate(l.strip() for l in clean(text).splitlines() if l.strip()):
+              chunks.append({"id": f"{source}-{n}", "text": line, "source": source, "year": 2024})
+
+      for c in chunks:
+          print(c["id"], "|", c["text"])
+    notes:
+      3: ["Your real documents, page by page.", "Raw extracted pages."]
+      8: ["Remove the header repeated on every page.", "Boilerplate removal."]
+      12: ["One chunk per rule, each with an ID, source and year.", "Rule-level chunking with metadata."]
+      14: ["Stable IDs: file, page and position.", "Deterministic chunk IDs."]
+  exercise:
+    prompt: 'Write chunk_pages(pages). pages maps a source like "rules.pdf#p1" to its text. Return a list of {"id": "<source>-<n>", "text": line} for every non-empty line, with n counting from 0 within each page.'
+    starter: |
+      def chunk_pages(pages):
+          return [{"id": s, "text": t} for s, t in pages.items()]
+    tests: |
+      pages = {"r.pdf#p1": "Income below 2.5 lakh.\n\nNeed 60% marks.", "r.pdf#p2": "Apply by 31 October."}
+      out = chunk_pages(pages)
+      assert [c["id"] for c in out] == ["r.pdf#p1-0", "r.pdf#p1-1", "r.pdf#p2-0"], "One chunk per non-empty line."
+      assert out[1]["text"] == "Need 60% marks.", "Keep the line's text."
+    solution: |
+      def chunk_pages(pages):
+          out = []
+          for source, text in pages.items():
+              lines = [l.strip() for l in text.splitlines() if l.strip()]
+              for n, line in enumerate(lines):
+                  out.append({"id": f"{source}-{n}", "text": line})
+          return out
+
+- topic: capstone-vector-search
+  try_scene:
+    engine: flow
+    title: Which embedding model should you commit to?
+    track: [20 questions, Model A, Model B, Decision]
+    actors:
+      - {id: q, label: 20 real questions, icon: list, x: 10, y: 50}
+      - {id: a, label: Model A, icon: spark, x: 44, y: 22}
+      - {id: b, label: Model B, icon: spark, x: 44, y: 78}
+      - {id: pick, label: Decision, icon: check, x: 86, y: 50}
+    switches:
+      - {id: test, label: Test both, label_on: "ON · measure recall@4 on your questions", label_off: "OFF · pick the famous one", track: 1, actor: q}
+    steps:
+      - {at: 0, active: [q], notes: {q: "Tamil + English"}, caption: "You wrote 20 real student questions with the chunk that answers each."}
+      - {at: 1, when: test, from: q, to: a, packet: "recall@4 = 0.70", tone: ask, caption: "Model A finds the right chunk in its top 4 for 14 of 20 questions."}
+      - {at: 1, when: "!test", from: q, to: a, packet: "famous · use it", tone: bad, caption: "You pick Model A because everyone uses it."}
+      - {at: 2, when: test, from: q, to: b, packet: "recall@4 = 0.90", tone: good, notes: {b: "better on Tamil"}, caption: "Model B finds 18 of 20. It handles the Tamil questions much better."}
+      - {at: 2, when: "!test", active: [a], tone: bad, notes: {a: "never measured"}, caption: "You never find out it struggles with Tamil."}
+      - {at: 3, when: test, from: b, to: pick, packet: "Model B: 0.90 vs 0.70", tone: good, caption: "You commit to B and write the numbers in your README."}
+      - {at: 3, when: "!test", from: a, to: pick, packet: "Model A (no data)", tone: bad, caption: "In an interview you can't say why. Measure, then decide."}
+  code:
+    file: recall.py
+    source: |
+      # For each question: the chunk that answers it, and the top 4 each model returned.
+      questions = [
+          {"want": "p1-0", "a": ["p1-0", "p2-1", "p1-1", "p2-0"], "b": ["p1-0", "p1-1", "p2-0", "p2-1"]},
+          {"want": "p2-0", "a": ["p1-1", "p1-0", "p2-1", "p3-0"], "b": ["p2-0", "p1-0", "p2-1", "p1-1"]},
+          {"want": "p1-1", "a": ["p1-1", "p1-0", "p2-0", "p2-1"], "b": ["p1-0", "p1-1", "p2-0", "p3-0"]},
+          {"want": "p3-0", "a": ["p1-0", "p2-0", "p2-1", "p1-1"], "b": ["p3-0", "p2-0", "p1-0", "p1-1"]},
+      ]
+
+      def recall_at(model, k=4):
+          return sum(q["want"] in q[model][:k] for q in questions) / len(questions)
+
+      for model in ("a", "b"):
+          print("model", model, "recall@4:", recall_at(model), "recall@1:", recall_at(model, 1))
+    notes:
+      2: ["Each question: the right chunk and what each model returned.", "Labelled retrieval results."]
+      9: ["Recall@k: how often the right chunk is in the top k.", "Recall@k."]
+      13: ["Compare both models on the same questions.", "Head-to-head evaluation."]
+  exercise:
+    prompt: 'Write recall_at(questions, model, k). Each question is a dict with "want" and a list of returned IDs under the key model. Return the share of questions whose "want" is in the first k results.'
+    starter: |
+      def recall_at(questions, model, k):
+          return 1.0
+    tests: |
+      qs = [{"want": "x", "a": ["x", "y"]}, {"want": "z", "a": ["y", "z"]}, {"want": "w", "a": ["y", "x"]}]
+      assert round(recall_at(qs, "a", 2), 2) == 0.67, "Two of three in the top 2."
+      assert round(recall_at(qs, "a", 1), 2) == 0.33, "One of three in the top 1."
+    solution: |
+      def recall_at(questions, model, k):
+          return sum(q["want"] in q[model][:k] for q in questions) / len(questions)
+
+- topic: capstone-retrieval-rerank
+  try_scene:
+    engine: flow
+    title: Did hybrid and reranking really help?
+    track: [Baseline, + Hybrid, + Reranker, Results table]
+    actors:
+      - {id: base, label: Baseline, icon: search, x: 10, y: 50}
+      - {id: hyb, label: + Hybrid, icon: layers, x: 37, y: 50}
+      - {id: rr, label: + Reranker, icon: brain, x: 64, y: 50}
+      - {id: table, label: Results table, icon: list, x: 90, y: 50}
+    switches:
+      - {id: measure, label: Measure each step, label_on: "ON · hit rate and latency per change", label_off: "OFF · add both and hope", track: 3, actor: table}
+    steps:
+      - {at: 0, active: [base], notes: {base: "hit 0.78 · 120 ms"}, caption: "Dense search only: hit rate 0.78, 120 ms."}
+      - {at: 1, from: base, to: hyb, packet: "add BM25", tone: ask, notes: {hyb: "hit 0.86 · 140 ms"}, caption: "Adding keyword search helps the questions with scheme codes: 0.86."}
+      - {at: 2, from: hyb, to: rr, packet: "rerank top 20", tone: ask, notes: {rr: "hit 0.93 · 410 ms"}, caption: "A reranker pushes it to 0.93, but adds 270 ms."}
+      - {at: 3, when: measure, from: rr, to: table, packet: "0.78 → 0.86 → 0.93", tone: good, notes: {table: "worth it? latency budget 600 ms"}, caption: "Your table shows what each change bought and cost. Both stay: you're within your 600 ms budget."}
+      - {at: 3, when: "!measure", from: rr, to: table, packet: "'it feels better'", tone: bad, notes: {table: "no numbers"}, caption: "No numbers, so you can't defend the extra latency. Prove every change."}
+  code:
+    file: results_table.py
+    source: |
+      runs = [
+          ("baseline (dense)", 0.78, 120),
+          ("+ hybrid (BM25)", 0.86, 140),
+          ("+ reranker", 0.93, 410),
+      ]
+      BUDGET_MS = 600
+
+      print(f"{'config':<20}{'hit':>6}{'ms':>6}{'gain':>7}")
+      prev = None
+      for name, hit, ms in runs:
+          gain = "" if prev is None else f"+{hit - prev:.2f}"
+          print(f"{name:<20}{hit:>6}{ms:>6}{gain:>7}")
+          prev = hit
+
+      final = runs[-1]
+      print("within latency budget:", final[2] <= BUDGET_MS)
+    notes:
+      1: ["Each configuration with its hit rate and latency.", "Ablation results."]
+      6: ["The slowest you're willing to be.", "Latency budget."]
+      8: ["Print a results table for your README.", "Report formatting."]
+      11: ["Show what each change added.", "Incremental gain per change."]
+      16: ["Check the final setup is still fast enough.", "Budget check."]
+  exercise:
+    prompt: 'Write best_within_budget(runs, budget_ms). runs is a list of (name, hit_rate, ms). Return the name with the highest hit rate among runs whose ms is within budget_ms, or None if none are.'
+    starter: |
+      def best_within_budget(runs, budget_ms):
+          return max(runs, key=lambda r: r[1])[0]
+    tests: |
+      runs = [("dense", 0.78, 120), ("hybrid", 0.86, 140), ("rerank", 0.93, 410)]
+      assert best_within_budget(runs, 600) == "rerank", "Everything fits; reranking is best."
+      assert best_within_budget(runs, 300) == "hybrid", "The reranker is too slow for 300 ms."
+      assert best_within_budget(runs, 50) is None, "Nothing is fast enough."
+    solution: |
+      def best_within_budget(runs, budget_ms):
+          ok = [r for r in runs if r[2] <= budget_ms]
+          return max(ok, key=lambda r: r[1])[0] if ok else None
+
+- topic: capstone-agent-tools
+  try_scene:
+    engine: flow
+    title: What makes a tool worth adding?
+    track: [Student, Agent, Tool, Answer]
+    actors:
+      - {id: user, label: Student, icon: person, x: 10, y: 50}
+      - {id: agent, label: Agent, icon: brain, x: 38, y: 50}
+      - {id: tool, label: check_eligibility, icon: wrench, x: 64, y: 50}
+      - {id: out, label: Answer, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: tool, label: Eligibility tool, label_on: "ON · computes from the rules", label_off: "OFF · retrieval only", track: 2, actor: tool}
+    steps:
+      - {at: 0, from: user, to: agent, packet: "Income ₹2,40,000, marks 58%. Eligible?", tone: ask, caption: "A student asks a question that needs a calculation against the rules."}
+      - {at: 1, active: [agent], notes: {agent: "needs income + marks check"}, caption: "The agent sees it needs a check, not just a passage of text."}
+      - {at: 2, when: tool, from: agent, to: tool, packet: "income=240000, marks=58", tone: good, notes: {tool: "income ✓ · marks ✗ (needs 60%)"}, caption: "The tool applies the rules exactly: income is fine, marks are 2% short."}
+      - {at: 2, when: "!tool", active: [agent], tone: bad, notes: {agent: "reads rules, guesses"}, caption: "With retrieval only, the model reads the rules and does the comparison in its head."}
+      - {at: 3, when: tool, from: tool, to: out, packet: "Not yet: you need 60% marks [rules p1]", tone: good, caption: "A precise, explained answer. Good tools act on your domain."}
+      - {at: 3, when: "!tool", from: agent, to: out, packet: "Yes, you're eligible!", tone: bad, caption: "A wrong 'yes' that could cost a student their application. Calculations belong in tools."}
+  code:
+    file: tools.py
+    source: |
+      RULES = {"max_income": 250000, "min_marks": 60, "deadline": "31 October"}
+
+      def check_eligibility(income, marks):
+          reasons = []
+          if income >= RULES["max_income"]:
+              reasons.append(f"income must be below ₹{RULES['max_income']:,}")
+          if marks < RULES["min_marks"]:
+              reasons.append(f"marks must be at least {RULES['min_marks']}% (you have {marks}%)")
+          return {"eligible": not reasons, "reasons": reasons}
+
+      tickets = []
+
+      def create_ticket(student, issue):
+          tickets.append({"id": f"T-{len(tickets) + 1:03d}", "student": student, "issue": issue})
+          return tickets[-1]["id"]
+
+      TOOLS = {"check_eligibility": check_eligibility, "create_ticket": create_ticket}
+
+      print(TOOLS["check_eligibility"](income=240000, marks=58))
+      print(TOOLS["check_eligibility"](income=180000, marks=72))
+      print(TOOLS["create_ticket"](student="S-17", issue="marks sheet upload fails"))
+    notes:
+      1: ["The rules, in one place, as data.", "Single source of truth."]
+      3: ["A tool that applies the rules exactly and explains why.", "Deterministic domain tool."]
+      13: ["A tool that takes an action: opens a support ticket.", "Side-effecting tool."]
+      17: ["Register both so the agent can call them by name.", "Tool registry."]
+      19: ["58% marks: not eligible, with the reason.", "Explained negative result."]
+  exercise:
+    prompt: 'Write check_eligibility(income, marks). Return {"eligible": bool, "reasons": list}. Add "income too high" if income is 250000 or more, and "marks too low" if marks are below 60.'
+    starter: |
+      def check_eligibility(income, marks):
+          return {"eligible": True, "reasons": []}
+    tests: |
+      assert check_eligibility(180000, 72) == {"eligible": True, "reasons": []}, "Meets both rules."
+      assert check_eligibility(240000, 58) == {"eligible": False, "reasons": ["marks too low"]}, "Marks too low."
+      assert check_eligibility(300000, 50) == {"eligible": False, "reasons": ["income too high", "marks too low"]}, "Both rules fail."
+    solution: |
+      def check_eligibility(income, marks):
+          reasons = []
+          if income >= 250000:
+              reasons.append("income too high")
+          if marks < 60:
+              reasons.append("marks too low")
+          return {"eligible": not reasons, "reasons": reasons}
+
+- topic: capstone-state-memory
+  try_scene:
+    engine: flow
+    title: What should the app remember?
+    track: [Session 1, Memory, Session 2, Answer]
+    actors:
+      - {id: s1, label: Monday chat, icon: chat, x: 10, y: 50}
+      - {id: mem, label: Profile memory, icon: db, x: 38, y: 50}
+      - {id: s2, label: Friday chat, icon: chat, x: 64, y: 50}
+      - {id: out, label: Answer, icon: person, x: 90, y: 50}
+    switches:
+      - {id: mem, label: Remember preferences, label_on: "ON · language + application ID saved", label_off: "OFF · every chat starts from zero", track: 1, actor: mem}
+    steps:
+      - {at: 0, active: [s1], notes: {s1: "Tamil · application A-552"}, caption: "On Monday the student chats in Tamil and mentions their application A-552."}
+      - {at: 1, when: mem, from: s1, to: mem, packet: "lang=ta · app=A-552", tone: good, notes: {mem: "2 useful facts (clearable)"}, caption: "Only the useful facts are saved, and the student can clear them."}
+      - {at: 1, when: "!mem", active: [s1], tone: bad, notes: {s1: "forgotten after the chat"}, caption: "Nothing is saved."}
+      - {at: 2, when: mem, from: mem, to: s2, packet: "load profile", tone: good, caption: "On Friday they ask: 'Has my application been reviewed?'"}
+      - {at: 2, when: "!mem", active: [s2], tone: bad, notes: {s2: "'Which application? Which language?'"}, caption: "The app has to ask everything again."}
+      - {at: 3, when: mem, from: s2, to: out, packet: "Tamil reply · A-552 under review", tone: good, caption: "A useful answer straight away, in their language."}
+      - {at: 3, when: "!mem", from: s2, to: out, packet: "English · 'please share your ID'", tone: bad, caption: "Remember what helps, and nothing more."}
+  code:
+    file: profile.py
+    source: |
+      import json
+
+      ALLOWED = {"language", "application_id", "category"}   # only facts that help
+
+      class Profile:
+          def __init__(self, saved="{}"):
+              self.data = json.loads(saved)
+
+          def remember(self, key, value):
+              if key not in ALLOWED:
+                  return f"not stored: {key}"
+              self.data[key] = value
+              return f"stored: {key}"
+
+          def clear(self):
+              self.data = {}
+
+          def save(self):
+              return json.dumps(self.data)
+
+      p = Profile()
+      print(p.remember("language", "ta"), "|", p.remember("application_id", "A-552"), "|", p.remember("phone", "98450 12345"))
+      saved = p.save()
+
+      friday = Profile(saved)
+      print(friday.data)
+      friday.clear()
+      print("after clear:", friday.data)
+    notes:
+      3: ["Decide up front which facts are worth keeping.", "Allow-list for stored memory (privacy by design)."]
+      9: ["Anything not on the list is refused, like phone numbers.", "Data minimisation."]
+      15: ["Students can clear what you remember.", "User control over memory."]
+      18: ["Saved as JSON, so it survives restarts.", "Persistence."]
+      25: ["On Friday the profile is loaded back.", "Cross-session memory."]
+  exercise:
+    prompt: 'Write remember(profile, key, value, allowed). If key is in the allowed set, store it in the profile dict and return True; otherwise leave the profile unchanged and return False.'
+    starter: |
+      def remember(profile, key, value, allowed):
+          profile[key] = value
+          return True
+    tests: |
+      allowed = {"language", "application_id"}
+      p = {}
+      assert remember(p, "language", "ta", allowed) is True, "Allowed keys are stored."
+      assert remember(p, "phone", "98450 12345", allowed) is False, "Other keys are refused."
+      assert p == {"language": "ta"}, "Refused keys are not stored."
+    solution: |
+      def remember(profile, key, value, allowed):
+          if key not in allowed:
+              return False
+          profile[key] = value
+          return True
+
+- topic: capstone-workflows
+  try_scene:
+    engine: flow
+    title: Where does the human step go?
+    track: [Classify, Route, Human review, Reply]
+    actors:
+      - {id: cls, label: Classify, icon: filter, x: 10, y: 50}
+      - {id: route, label: Router, icon: layers, x: 37, y: 50}
+      - {id: human, label: Officer review, icon: person, x: 64, y: 22}
+      - {id: reply, label: Reply, icon: chat, x: 90, y: 60}
+    switches:
+      - {id: human, label: Human step for appeals, label_on: "ON · appeals go to an officer", label_off: "OFF · the bot decides appeals", track: 2, actor: human}
+    steps:
+      - {at: 0, active: [cls], notes: {cls: "'I want to appeal my rejection'"}, caption: "A student wants to appeal a rejected application."}
+      - {at: 1, from: cls, to: route, packet: "intent: appeal", tone: ask, caption: "The router sends each intent down its own path: questions, eligibility, tickets, appeals."}
+      - {at: 2, when: human, from: route, to: human, packet: "appeal A-552", tone: good, notes: {human: "reviews documents"}, caption: "Appeals change real outcomes, so they go to a human officer."}
+      - {at: 2, when: "!human", from: route, to: reply, packet: "bot decides", tone: bad, caption: "Without a human step, the bot decides the appeal itself."}
+      - {at: 3, when: human, from: human, to: reply, packet: "Appeal accepted · ref A-552", tone: good, caption: "The officer decides and the bot sends the reply. Draw the graph first: every box a node, every arrow an edge."}
+      - {at: 3, when: "!human", active: [reply], tone: bad, notes: {reply: "'Appeal rejected' (wrongly)"}, caption: "A machine rejects an appeal it shouldn't decide. Put people where outcomes matter."}
+  code:
+    file: journey.py
+    source: |
+      def classify(state):
+          m = state["message"].lower()
+          if "appeal" in m:
+              return {"intent": "appeal"}
+          if "eligible" in m:
+              return {"intent": "eligibility"}
+          return {"intent": "question"}
+
+      ROUTES = {"appeal": "human_review", "eligibility": "check_tool", "question": "rag_answer"}
+
+      NODES = {
+          "rag_answer": lambda s: {"reply": "Apply by 31 October [rules p2]."},
+          "check_tool": lambda s: {"reply": "Run the eligibility check."},
+          "human_review": lambda s: {"reply": "An officer will review your appeal.", "queued": True},
+      }
+
+      for msg in ("When is the deadline?", "Am I eligible?", "I want to appeal"):
+          state = {"message": msg}
+          state.update(classify(state))
+          node = ROUTES[state["intent"]]
+          state.update(NODES[node](state))
+          print(f"{msg!r:28} -> {node:<13} -> {state['reply']}")
+    notes:
+      1: ["Node 1: work out what the student wants.", "Classifier node."]
+      9: ["Edges: each intent goes to its own node.", "Conditional routing table."]
+      11: ["One node per path, including a human review.", "Workflow nodes."]
+      14: ["Appeals are queued for a person, not decided by the bot.", "Human-in-the-loop node."]
+      17: ["Trace three messages through the graph.", "End-to-end walk-through."]
+  exercise:
+    prompt: 'Write next_node(intent). Return "human_review" for "appeal", "check_tool" for "eligibility", "rag_answer" for "question", and "human_review" for anything unknown (when unsure, ask a person).'
+    starter: |
+      def next_node(intent):
+          return "rag_answer"
+    tests: |
+      assert next_node("appeal") == "human_review", "Appeals go to a person."
+      assert next_node("eligibility") == "check_tool", "Eligibility uses the tool."
+      assert next_node("question") == "rag_answer", "Questions use RAG."
+      assert next_node("complaint") == "human_review", "Unknown intents go to a person."
+    solution: |
+      def next_node(intent):
+          return {"eligibility": "check_tool", "question": "rag_answer"}.get(intent, "human_review")
+
+- topic: capstone-api
+  try_scene:
+    engine: flow
+    title: What does a good API error look like?
+    track: [Client, Validate, Rate limit, Response]
+    actors:
+      - {id: client, label: Client app, icon: globe, x: 10, y: 50}
+      - {id: val, label: Validation, icon: check, x: 38, y: 50}
+      - {id: rl, label: Rate limit, icon: shield, x: 64, y: 50}
+      - {id: out, label: Response, icon: doc, x: 90, y: 50}
+    switches:
+      - {id: errors, label: Clear errors, label_on: "ON · status code + field + message", label_off: "OFF · 'something went wrong'", track: 3, actor: out}
+    steps:
+      - {at: 0, from: client, to: val, packet: "POST /ask {question: ''}", tone: bad, caption: "A developer using your API sends an empty question."}
+      - {at: 1, active: [val], tone: ask, notes: {val: "question is empty"}, caption: "Validation catches it before anything expensive runs."}
+      - {at: 2, active: [rl], notes: {rl: "12 of 30 per minute"}, caption: "Rate limiting protects you from runaway clients."}
+      - {at: 3, when: errors, from: val, to: out, packet: "422 {field: question, error: must not be empty}", tone: good, caption: "A clear 422 says exactly which field is wrong and why. The developer fixes it in a minute."}
+      - {at: 3, when: "!errors", from: val, to: out, packet: "500 'something went wrong'", tone: bad, caption: "A vague 500. The developer emails you instead. Errors are part of your API's design."}
+  code:
+    file: api.py
+    source: |
+      import json
+
+      LIMIT_PER_MIN = 30
+      usage = {}
+
+      def ask(api_key, body):
+          if api_key not in ("key-demo", "key-ngo"):
+              return 401, {"error": "invalid API key"}
+          usage[api_key] = usage.get(api_key, 0) + 1
+          if usage[api_key] > LIMIT_PER_MIN:
+              return 429, {"error": "rate limit: 30 requests per minute", "retry_after_s": 60}
+          q = body.get("question")
+          if not isinstance(q, str) or not q.strip():
+              return 422, {"field": "question", "error": "must be non-empty text"}
+          if len(q) > 500:
+              return 422, {"field": "question", "error": "max 500 characters"}
+          return 200, {"answer": "Apply by 31 October.", "sources": ["rules-2024.pdf#p2"]}
+
+      for key, body in (("key-demo", {"question": "Deadline?"}), ("key-demo", {"question": ""}), ("nope", {"question": "hi"})):
+          status, payload = ask(key, body)
+          print(status, json.dumps(payload))
+    notes:
+      6: ["Every request goes through the same checks, in order.", "Request handling pipeline."]
+      7: ["1. Who is calling? Unknown keys get 401.", "Authentication."]
+      10: ["2. Too many calls get 429 and when to retry.", "Rate limiting with Retry-After."]
+      13: ["3. Bad input gets 422 naming the field.", "Validation errors."]
+      17: ["Good requests get the answer and its sources.", "Success payload with citations."]
+  exercise:
+    prompt: 'Write ask(api_key, body, valid_keys). Return (401, "invalid key") if api_key is not in valid_keys, (422, "question required") if body has no non-blank "question" string, otherwise (200, "ok").'
+    starter: |
+      def ask(api_key, body, valid_keys):
+          return (200, "ok")
+    tests: |
+      keys = {"key-demo"}
+      assert ask("key-demo", {"question": "Deadline?"}, keys) == (200, "ok"), "A good request."
+      assert ask("nope", {"question": "hi"}, keys) == (401, "invalid key"), "Unknown keys are refused first."
+      assert ask("key-demo", {"question": "  "}, keys) == (422, "question required"), "Blank questions get 422."
+      assert ask("key-demo", {}, keys) == (422, "question required"), "Missing questions get 422."
+    solution: |
+      def ask(api_key, body, valid_keys):
+          if api_key not in valid_keys:
+              return (401, "invalid key")
+          q = body.get("question")
+          if not isinstance(q, str) or not q.strip():
+              return (422, "question required")
+          return (200, "ok")
+
+- topic: capstone-evaluation
+  try_scene:
+    engine: flow
+    title: What goes in your README, numbers or adjectives?
+    track: [Test set, Metrics, Gate, README]
+    actors:
+      - {id: tests, label: 50 test cases, icon: list, x: 10, y: 50}
+      - {id: metrics, label: Metrics, icon: gauge, x: 38, y: 50}
+      - {id: gate, label: Evaluation gate, icon: shield, x: 64, y: 50}
+      - {id: readme, label: README, icon: doc, x: 90, y: 50}
+    switches:
+      - {id: numbers, label: Measure it, label_on: "ON · hit rate, faithfulness, p95, cost", label_off: "OFF · 'fast and accurate'", track: 1, actor: metrics}
+    steps:
+      - {at: 0, active: [tests], notes: {tests: "50 real questions"}, caption: "You have 50 real questions with correct answers and sources."}
+      - {at: 1, when: numbers, from: tests, to: metrics, packet: "run the suite", tone: good, notes: {metrics: "hit 0.93 · faithful 0.91 · p95 1.8 s · ₹0.40"}, caption: "The suite measures retrieval, faithfulness, latency and cost."}
+      - {at: 1, when: "!numbers", active: [metrics], tone: bad, notes: {metrics: "'seems good'"}, caption: "No measurements."}
+      - {at: 2, when: numbers, from: metrics, to: gate, packet: "all above thresholds", tone: good, caption: "The gate runs on every change, so quality can't quietly drop."}
+      - {at: 2, when: "!numbers", active: [gate], tone: bad, notes: {gate: "nothing to check"}, caption: "There's nothing for a gate to check."}
+      - {at: 3, when: numbers, from: gate, to: readme, packet: "results table", tone: good, caption: "Your README shows real numbers. Reviewers and interviewers trust numbers."}
+      - {at: 3, when: "!numbers", active: [readme], tone: bad, notes: {readme: "'fast, accurate, robust'"}, caption: "Adjectives anyone could write. Prove it."}
+  code:
+    file: report.py
+    source: |
+      results = [
+          {"hit": True, "faithful": 0.95, "ms": 900, "cost": 0.38},
+          {"hit": True, "faithful": 0.90, "ms": 1100, "cost": 0.41},
+          {"hit": False, "faithful": 0.60, "ms": 2100, "cost": 0.44},
+          {"hit": True, "faithful": 0.92, "ms": 1000, "cost": 0.39},
+      ]
+      GATE = {"hit_rate": 0.7, "faithfulness": 0.8, "p95_ms": 2500}
+
+      def p95(values):
+          ordered = sorted(values)
+          return ordered[round(0.95 * (len(ordered) - 1))]
+
+      summary = {
+          "hit_rate": sum(r["hit"] for r in results) / len(results),
+          "faithfulness": round(sum(r["faithful"] for r in results) / len(results), 2),
+          "p95_ms": p95([r["ms"] for r in results]),
+          "cost_per_request": round(sum(r["cost"] for r in results) / len(results), 2),
+      }
+      passed = summary["hit_rate"] >= GATE["hit_rate"] and summary["faithfulness"] >= GATE["faithfulness"] and summary["p95_ms"] <= GATE["p95_ms"]
+
+      print("| metric | value |")
+      for k, v in summary.items():
+          print(f"| {k} | {v} |")
+      print("gate:", "PASS" if passed else "FAIL")
+    notes:
+      1: ["One result per test question.", "Per-case evaluation output."]
+      7: ["The minimum quality every release must reach.", "Evaluation gate thresholds."]
+      13: ["Summarise into the numbers that matter.", "Aggregate metrics."]
+      19: ["Check every threshold.", "Gate decision."]
+      21: ["Print a table you can paste into your README.", "Markdown report."]
+  exercise:
+    prompt: 'Write summarise(results). results is a list of {"hit": bool, "faithful": float}. Return {"hit_rate": share of hits, "faithfulness": average faithful}, both rounded to 2 decimals.'
+    starter: |
+      def summarise(results):
+          return {"hit_rate": 1.0, "faithfulness": 1.0}
+    tests: |
+      r = [{"hit": True, "faithful": 0.95}, {"hit": True, "faithful": 0.9}, {"hit": False, "faithful": 0.6}, {"hit": True, "faithful": 0.92}]
+      assert summarise(r) == {"hit_rate": 0.75, "faithfulness": 0.84}, "3 of 4 hits; average faithfulness 0.84."
+    solution: |
+      def summarise(results):
+          n = len(results)
+          return {
+              "hit_rate": round(sum(r["hit"] for r in results) / n, 2),
+              "faithfulness": round(sum(r["faithful"] for r in results) / n, 2),
+          }
+
+- topic: capstone-cost-performance
+  try_scene:
+    engine: flow
+    title: Which lever should you pull first?
+    track: [Traces, Biggest cost, Change, Result]
+    actors:
+      - {id: traces, label: Traces, icon: list, x: 10, y: 50}
+      - {id: big, label: Biggest share, icon: gauge, x: 38, y: 50}
+      - {id: change, label: Change, icon: settings, x: 64, y: 50}
+      - {id: out, label: Result, icon: check, x: 90, y: 50}
+    switches:
+      - {id: evidence, label: Follow the traces, label_on: "ON · fix what the traces show", label_off: "OFF · fix what a blog post said", track: 1, actor: big}
+    steps:
+      - {at: 0, active: [traces], notes: {traces: "context 70% of tokens"}, caption: "Your traces show 70% of tokens are retrieved context, and the reranker is 60% of the time."}
+      - {at: 1, when: evidence, from: traces, to: big, packet: "context tokens + reranker", tone: good, caption: "The two biggest levers are clear from the data."}
+      - {at: 1, when: "!evidence", from: traces, to: change, packet: "switch to a cheaper model", tone: bad, caption: "You switch to a cheaper model because a blog post said so."}
+      - {at: 2, when: evidence, from: big, to: change, packet: "top 4 chunks · rerank top 10", tone: good, caption: "Send 4 chunks instead of 10, and rerank 10 candidates instead of 30."}
+      - {at: 2, when: "!evidence", active: [change], tone: bad, notes: {change: "faithfulness 0.91 → 0.78"}, caption: "Quality drops, and the context is still the biggest cost."}
+      - {at: 3, when: evidence, from: change, to: out, packet: "−48% cost · −40% p95 · same quality", tone: good, caption: "Big savings, quality unchanged on the test set."}
+      - {at: 3, when: "!evidence", from: change, to: out, packet: "−15% cost · worse answers", tone: bad, caption: "A small saving and worse answers. Pull the levers your traces point to."}
+  code:
+    file: levers.py
+    source: |
+      # Average per request, from traces.
+      tokens = {"system rules": 400, "retrieved context": 3500, "question": 60, "answer": 300}
+      ms = {"embed": 40, "search": 90, "rerank": 600, "generate": 300}
+
+      def shares(d):
+          total = sum(d.values())
+          return sorted(((k, round(100 * v / total)) for k, v in d.items()), key=lambda kv: -kv[1])
+
+      print("tokens:", shares(tokens))
+      print("time:", shares(ms))
+
+      tokens["retrieved context"] = 3500 * 4 // 10      # 10 chunks -> 4
+      ms["rerank"] = 600 * 10 // 30                      # 30 candidates -> 10
+      print("after:", sum(tokens.values()), "tokens,", sum(ms.values()), "ms")
+    notes:
+      2: ["Where the tokens go in an average request.", "Token breakdown from traces."]
+      3: ["Where the time goes.", "Latency breakdown."]
+      5: ["Each part's percentage, biggest first.", "Share of total."]
+      12: ["Lever 1: send 4 chunks instead of 10.", "Reduce context."]
+      13: ["Lever 2: rerank 10 candidates instead of 30.", "Reduce reranking work."]
+  exercise:
+    prompt: 'Write biggest(parts). parts maps a name to a number (tokens or milliseconds). Return (name, percent) for the largest part, with percent as a whole number rounded from its share of the total.'
+    starter: |
+      def biggest(parts):
+          name = list(parts)[0]
+          return (name, 0)
+    tests: |
+      assert biggest({"rules": 400, "context": 3500, "question": 60, "answer": 300}) == ("context", 82), "Context is 82% of tokens."
+      assert biggest({"embed": 40, "search": 90, "rerank": 600, "generate": 300}) == ("rerank", 58), "Reranking is 58% of time."
+    solution: |
+      def biggest(parts):
+          total = sum(parts.values())
+          name = max(parts, key=parts.get)
+          return (name, round(100 * parts[name] / total))
+
+- topic: capstone-deployment
+  try_scene:
+    engine: flow
+    title: Is it ready to show?
+    track: [Deploy, Checklist, Demo, Interview]
+    actors:
+      - {id: dep, label: Deployed app, icon: cloud, x: 10, y: 50}
+      - {id: check, label: Launch checklist, icon: check, x: 38, y: 50}
+      - {id: demo, label: Live demo, icon: play, x: 64, y: 50}
+      - {id: int, label: Interview, icon: users, x: 90, y: 50}
+    switches:
+      - {id: list, label: Launch checklist, label_on: "ON · README, health check, secrets, numbers", label_off: "OFF · 'it runs on my laptop'", track: 1, actor: check}
+    steps:
+      - {at: 0, active: [dep], notes: {dep: "scholarship help desk"}, caption: "Your capstone is finished. Time to ship it and show it."}
+      - {at: 1, when: list, from: dep, to: check, packet: "8 of 8 items", tone: good, notes: {check: "README · /health · no secrets in git · eval table"}, caption: "The checklist passes: a clear README, a health check, secrets outside git, and an evaluation table."}
+      - {at: 1, when: "!list", active: [dep], tone: bad, notes: {dep: "API key in the repo"}, caption: "No checklist. Your API key is in the repository and there's no README."}
+      - {at: 2, when: list, from: check, to: demo, packet: "public URL · 2-minute video", tone: good, caption: "Anyone can try it or watch a two-minute demo."}
+      - {at: 2, when: "!list", active: [demo], tone: bad, notes: {demo: "'it worked yesterday'"}, caption: "The demo breaks in front of the interviewer."}
+      - {at: 3, when: list, from: demo, to: int, packet: "hit 0.93 · p95 1.8 s · ₹0.40", tone: good, caption: "You explain the design and the numbers. That's what gets you hired."}
+      - {at: 3, when: "!list", active: [int], tone: bad, caption: "A great project nobody can see. Ship it properly."}
+  code:
+    file: launch_check.py
+    source: |
+      repo = {
+          "files": ["README.md", "Dockerfile", "app/main.py", "eval/results.md", ".env.example"],
+          "env_in_git": False,
+          "health_endpoint": True,
+          "readme": "## Results\n| hit rate | 0.93 |\n## How to run\ndocker run ...\n## Architecture\n...",
+      }
+
+      CHECKS = [
+          ("README exists", lambda r: "README.md" in r["files"]),
+          ("README has results", lambda r: "## Results" in r["readme"]),
+          ("README says how to run", lambda r: "## How to run" in r["readme"]),
+          ("Dockerfile", lambda r: "Dockerfile" in r["files"]),
+          ("evaluation results", lambda r: "eval/results.md" in r["files"]),
+          ("no secrets in git", lambda r: not r["env_in_git"]),
+          ("example env file", lambda r: ".env.example" in r["files"]),
+          ("health endpoint", lambda r: r["health_endpoint"]),
+      ]
+
+      passed = 0
+      for name, check in CHECKS:
+          ok = check(repo)
+          passed += ok
+          print("✓" if ok else "✗", name)
+      print(f"{passed}/{len(CHECKS)} ready")
+    notes:
+      1: ["A summary of your project repository.", "Repository facts."]
+      8: ["The launch checklist, one check per line.", "Release readiness checks."]
+      10: ["Reviewers look for results first.", "Evidence in the README."]
+      14: ["Secrets never go in git; share an example file instead.", "Secret hygiene."]
+      19: ["Run every check and count the passes.", "Checklist runner."]
+  exercise:
+    prompt: 'Write readiness(repo, checks). checks is a list of (name, function); each function takes repo and returns True or False. Return (passed_count, list of names that failed).'
+    starter: |
+      def readiness(repo, checks):
+          return (len(checks), [])
+    tests: |
+      repo = {"files": ["README.md"], "env_in_git": True}
+      checks = [("readme", lambda r: "README.md" in r["files"]), ("no secrets", lambda r: not r["env_in_git"]), ("docker", lambda r: "Dockerfile" in r["files"])]
+      assert readiness(repo, checks) == (1, ["no secrets", "docker"]), "One pass, two failures, in order."
+    solution: |
+      def readiness(repo, checks):
+          failed = [name for name, fn in checks if not fn(repo)]
+          return (len(checks) - len(failed), failed)

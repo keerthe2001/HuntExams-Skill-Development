@@ -1,0 +1,341 @@
+- slug: lab-capstone-ingest
+  title: "Capstone 1: ingest your documents"
+  topic: capstone-ingestion
+  body:
+    intro: >-
+      You'll start the scholarship help desk: clean two pages of rules and turn them into chunks
+      with stable IDs and metadata.
+    minutes: 12
+    steps:
+      - id: pages
+        say: "Store two raw pages of the scholarship rules."
+        starter: "import re\n"
+        show: |
+          pages = {
+              "rules.pdf#p1": "SCHOLARSHIP RULES Page 1\nFamily income must be below 250000 a year.\nStudents need 60% marks.",
+              "rules.pdf#p2": "SCHOLARSHIP RULES Page 2\nApply by 31 October.\nThe award is 12000 a year.",
+          }
+        check: {expr: "len(pages) == 2", fail: "Store both pages."}
+      - id: clean
+        say: "Remove the repeated header from each page."
+        append: "\n"
+        show: |
+          clean = {k: re.sub(r"SCHOLARSHIP RULES Page \d+\n", "", v) for k, v in pages.items()}
+        check: {expr: "clean['rules.pdf#p2'].startswith('Apply by')", fail: "The header should be gone."}
+      - id: chunk
+        say: "One chunk per rule, with an ID like 'rules.pdf#p1-0'."
+        append: "\n"
+        show: |
+          chunks = [{"id": f"{src}-{n}", "text": line} for src, text in clean.items() for n, line in enumerate(text.splitlines()) if line.strip()]
+          print(len(chunks), chunks[2]["id"], chunks[2]["text"])
+        check: {stdout: "4 rules.pdf#p2-0 Apply by 31 October.", fail: "It should print 4 rules.pdf#p2-0 Apply by 31 October."}
+
+- slug: lab-capstone-search
+  title: "Capstone 2: choose your embedding model"
+  topic: capstone-vector-search
+  body:
+    intro: >-
+      You'll compare two embedding models on your own questions with recall@k and commit to the
+      better one with evidence.
+    minutes: 10
+    steps:
+      - id: results
+        say: "Store what each model returned for four questions."
+        starter: ""
+        show: |
+          qs = [
+              {"want": "p1-0", "a": ["p1-0", "p2-1"], "b": ["p1-0", "p1-1"]},
+              {"want": "p2-0", "a": ["p1-1", "p1-0"], "b": ["p2-0", "p1-0"]},
+              {"want": "p1-1", "a": ["p1-1", "p1-0"], "b": ["p1-0", "p1-1"]},
+              {"want": "p3-0", "a": ["p1-0", "p2-0"], "b": ["p3-0", "p2-0"]},
+          ]
+        check: {expr: "len(qs) == 4", fail: "Store four questions."}
+      - id: recall
+        say: "Write recall(model, k)."
+        append: "\n"
+        show: |
+          recall = lambda model, k: sum(q["want"] in q[model][:k] for q in qs) / len(qs)
+        check: {expr: "recall('b', 2) == 1.0", fail: "Model b finds every answer in its top 2."}
+      - id: compare
+        say: "Print recall@2 and recall@1 for both."
+        append: "\n"
+        show: 'print(recall("a", 2), recall("b", 2), recall("a", 1), recall("b", 1))'
+        check: {stdout: "0.5 1.0 0.5 0.75", fail: "It should print 0.5 1.0 0.5 0.75"}
+        explain: "Model b wins clearly. Put this table in your README."
+
+- slug: lab-capstone-ablation
+  title: "Capstone 3: prove your retrieval upgrades"
+  topic: capstone-retrieval-rerank
+  body:
+    intro: >-
+      You'll build the results table for baseline, hybrid and reranking, and pick the best setup
+      that fits your latency budget.
+    minutes: 10
+    steps:
+      - id: runs
+        say: "Store the three runs: name, hit rate and latency."
+        starter: ""
+        show: |
+          runs = [("dense", 0.78, 120), ("+ hybrid", 0.86, 140), ("+ rerank", 0.93, 410)]
+        check: {expr: "len(runs) == 3", fail: "Store three runs."}
+      - id: gains
+        say: "Work out the gain from each change."
+        append: "\n"
+        show: |
+          gains = [round(runs[i][1] - runs[i - 1][1], 2) for i in range(1, len(runs))]
+        check: {expr: "gains == [0.08, 0.07]", fail: "The gains should be 0.08 and 0.07."}
+      - id: pick
+        say: "Pick the best run within 300 ms and within 600 ms."
+        append: "\n"
+        show: |
+          best = lambda budget: max((r for r in runs if r[2] <= budget), key=lambda r: r[1])[0]
+          print(gains, best(300), "|", best(600))
+        check: {stdout: "[0.08, 0.07] + hybrid | + rerank", fail: "It should print [0.08, 0.07] + hybrid | + rerank"}
+        explain: "Each change earns its place with numbers. The budget decides whether reranking stays."
+
+- slug: lab-capstone-tools
+  title: "Capstone 4: give the agent real tools"
+  topic: capstone-agent-tools
+  body:
+    intro: >-
+      You'll write the help desk's domain tools: an exact eligibility check and a ticket creator,
+      registered so an agent can call them.
+    minutes: 12
+    steps:
+      - id: check
+        say: "Write check_eligibility(income, marks) that explains its answer."
+        starter: ""
+        show: |
+          def check_eligibility(income, marks):
+              reasons = []
+              if income >= 250000:
+                  reasons.append("income too high")
+              if marks < 60:
+                  reasons.append("marks too low")
+              return {"eligible": not reasons, "reasons": reasons}
+        check: {expr: "check_eligibility(180000, 72)['eligible'] is True", fail: "180000 and 72% should be eligible."}
+      - id: ticket
+        say: "Write create_ticket(student, issue)."
+        append: "\n"
+        show: |
+          tickets = []
+          def create_ticket(student, issue):
+              tickets.append({"id": f"T-{len(tickets) + 1:03d}", "student": student, "issue": issue})
+              return tickets[-1]["id"]
+        check: {expr: "create_ticket('S-1', 'x') == 'T-001'", fail: "The first ticket should be T-001."}
+      - id: registry
+        say: "Register both tools and call them by name."
+        append: "\n"
+        show: |
+          TOOLS = {"check_eligibility": check_eligibility, "create_ticket": create_ticket}
+          print(TOOLS["check_eligibility"](income=240000, marks=58), TOOLS["create_ticket"](student="S-17", issue="upload fails"))
+        check: {stdout: "{'eligible': False, 'reasons': ['marks too low']} T-001", fail: "It should show not eligible and ticket T-001."}
+
+- slug: lab-capstone-memory
+  title: "Capstone 5: remember what helps"
+  topic: capstone-state-memory
+  body:
+    intro: >-
+      You'll store only allow-listed preferences, save them across sessions, and let the student
+      clear them.
+    minutes: 10
+    steps:
+      - id: allow
+        say: "Decide what may be stored."
+        starter: "import json\n"
+        show: |
+          ALLOWED = {"language", "application_id"}
+          profile = {}
+        check: {expr: "'language' in ALLOWED", fail: "language should be allowed."}
+      - id: remember
+        say: "Store three facts; only allowed ones are kept."
+        append: "\n"
+        show: |
+          for key, value in (("language", "ta"), ("application_id", "A-552"), ("phone", "98450 12345")):
+              if key in ALLOWED:
+                  profile[key] = value
+          saved = json.dumps(profile)
+        check: {expr: "'phone' not in profile and len(profile) == 2", fail: "The phone number must not be stored."}
+      - id: sessions
+        say: "Load it in a new session, then clear it."
+        append: "\n"
+        show: |
+          friday = json.loads(saved)
+          print(friday["language"], friday["application_id"])
+          friday.clear()
+          print(friday)
+        check: {stdout: "ta A-552\n{}", fail: "It should print ta A-552 and then {}"}
+
+- slug: lab-capstone-graph
+  title: "Capstone 6: route the user journey"
+  topic: capstone-workflows
+  body:
+    intro: >-
+      You'll turn the help desk's journey into a graph: classify, route, and send appeals to a
+      human officer.
+    minutes: 12
+    steps:
+      - id: classify
+        say: "Write classify(message)."
+        starter: ""
+        show: |
+          def classify(m):
+              m = m.lower()
+              return "appeal" if "appeal" in m else "eligibility" if "eligible" in m else "question"
+        check: {expr: "classify('Am I eligible?') == 'eligibility'", fail: "Eligibility questions should be classified."}
+      - id: nodes
+        say: "Write the routes and nodes."
+        append: "\n"
+        show: |
+          ROUTES = {"appeal": "human", "eligibility": "tool", "question": "rag"}
+          NODES = {"rag": lambda m: "Apply by 31 October.", "tool": lambda m: "Checking eligibility…", "human": lambda m: "An officer will review it."}
+        check: {expr: "ROUTES['appeal'] == 'human'", fail: "Appeals must go to a human."}
+      - id: run
+        say: "Trace three messages."
+        append: "\n"
+        show: |
+          for m in ("When is the deadline?", "Am I eligible?", "I want to appeal"):
+              print(ROUTES[classify(m)], "->", NODES[ROUTES[classify(m)]](m))
+        check: {stdout: "human -> An officer will review it.", fail: "The appeal should reach the officer."}
+
+- slug: lab-capstone-api
+  title: "Capstone 7: expose it as an API"
+  topic: capstone-api
+  body:
+    intro: >-
+      You'll write the help desk's API handler with authentication, a rate limit and validation,
+      each returning a clear status code.
+    minutes: 12
+    steps:
+      - id: setup
+        say: "Set the valid keys and a limit of 2 requests."
+        starter: ""
+        show: |
+          KEYS, LIMIT, used = {"key-demo"}, 2, {}
+        check: {expr: "LIMIT == 2", fail: "LIMIT should be 2."}
+      - id: handler
+        say: "Write ask(key, body): 401, then 429, then 422, then 200."
+        append: "\n"
+        show: |
+          def ask(key, body):
+              if key not in KEYS:
+                  return 401
+              used[key] = used.get(key, 0) + 1
+              if used[key] > LIMIT:
+                  return 429
+              q = body.get("question")
+              if not isinstance(q, str) or not q.strip():
+                  return 422
+              return 200
+        check: {expr: "ask('nope', {}) == 401", fail: "Unknown keys get 401."}
+      - id: calls
+        say: "Make four calls."
+        append: "\n"
+        show: 'print(ask("key-demo", {"question": "Deadline?"}), ask("key-demo", {"question": ""}), ask("key-demo", {"question": "Again?"}), ask("bad", {}))'
+        check: {stdout: "200 422 429 401", fail: "It should print 200 422 429 401"}
+        explain: "Every failure has its own clear code. Document them in your README."
+
+- slug: lab-capstone-eval
+  title: "Capstone 8: prove quality with numbers"
+  topic: capstone-evaluation
+  body:
+    intro: >-
+      You'll summarise your test results into hit rate, faithfulness and p95 latency, and run
+      the evaluation gate.
+    minutes: 12
+    steps:
+      - id: results
+        say: "Store four test results."
+        starter: ""
+        show: |
+          results = [{"hit": True, "faithful": 0.95, "ms": 900}, {"hit": True, "faithful": 0.9, "ms": 1100}, {"hit": False, "faithful": 0.6, "ms": 2100}, {"hit": True, "faithful": 0.92, "ms": 1000}]
+        check: {expr: "len(results) == 4", fail: "Store 4 results."}
+      - id: summary
+        say: "Summarise the metrics."
+        append: "\n"
+        show: |
+          ms = sorted(r["ms"] for r in results)
+          summary = {
+              "hit_rate": sum(r["hit"] for r in results) / len(results),
+              "faithfulness": round(sum(r["faithful"] for r in results) / len(results), 2),
+              "p95_ms": ms[round(0.95 * (len(ms) - 1))],
+          }
+        check: {expr: "summary == {'hit_rate': 0.75, 'faithfulness': 0.84, 'p95_ms': 2100}", fail: "Check the three numbers."}
+      - id: gate
+        say: "Gate: hit rate ≥ 0.7, faithfulness ≥ 0.8, p95 ≤ 2500 ms."
+        append: "\n"
+        show: |
+          ok = summary["hit_rate"] >= 0.7 and summary["faithfulness"] >= 0.8 and summary["p95_ms"] <= 2500
+          print(summary, "PASS" if ok else "FAIL")
+        check: {stdout: "PASS", fail: "The release should pass the gate."}
+
+- slug: lab-capstone-levers
+  title: "Capstone 9: cut cost with evidence"
+  topic: capstone-cost-performance
+  body:
+    intro: >-
+      You'll find the biggest share of tokens and time from your traces, pull those two levers,
+      and measure the saving.
+    minutes: 10
+    steps:
+      - id: traces
+        say: "Store the average token and time breakdown."
+        starter: ""
+        show: |
+          tokens = {"rules": 400, "context": 3500, "question": 60, "answer": 300}
+          ms = {"embed": 40, "search": 90, "rerank": 600, "generate": 300}
+        check: {expr: "sum(tokens.values()) == 4260", fail: "Store both breakdowns."}
+      - id: biggest
+        say: "Find the biggest part of each."
+        append: "\n"
+        show: |
+          big_t, big_ms = max(tokens, key=tokens.get), max(ms, key=ms.get)
+        check: {expr: "(big_t, big_ms) == ('context', 'rerank')", fail: "Context and rerank are the biggest."}
+      - id: pull
+        say: "Send 4 chunks instead of 10 and rerank 10 candidates instead of 30. Print the before and after."
+        append: "\n"
+        show: |
+          before = (sum(tokens.values()), sum(ms.values()))
+          tokens["context"] = 3500 * 4 // 10
+          ms["rerank"] = 600 * 10 // 30
+          print(before, (sum(tokens.values()), sum(ms.values())))
+        check: {stdout: "(4260, 1030) (2160, 630)", fail: "It should print (4260, 1030) (2160, 630)"}
+        explain: "About half the tokens and 40% less time, from the two levers the traces pointed to."
+
+- slug: lab-capstone-launch
+  title: "Capstone 10: run the launch checklist"
+  topic: capstone-deployment
+  body:
+    intro: >-
+      You'll run a launch checklist over your repository and fix what fails before you share the
+      project.
+    minutes: 10
+    steps:
+      - id: repo
+        say: "Describe your repository."
+        starter: ""
+        show: |
+          repo = {"files": ["README.md", "Dockerfile", "app/main.py"], "env_in_git": True, "health": True}
+        check: {expr: "repo['health'] is True", fail: "Describe the repository."}
+      - id: checks
+        say: "Write the checks and find what fails."
+        append: "\n"
+        show: |
+          checks = [
+              ("README", lambda r: "README.md" in r["files"]),
+              ("Dockerfile", lambda r: "Dockerfile" in r["files"]),
+              ("eval results", lambda r: "eval/results.md" in r["files"]),
+              ("no secrets in git", lambda r: not r["env_in_git"]),
+              ("health check", lambda r: r["health"]),
+          ]
+          failed = [name for name, fn in checks if not fn(repo)]
+        check: {expr: "failed == ['eval results', 'no secrets in git']", fail: "Two checks should fail."}
+      - id: fix
+        say: "Fix both problems and run the checks again."
+        append: "\n"
+        show: |
+          repo["files"].append("eval/results.md")
+          repo["env_in_git"] = False
+          print(failed, [name for name, fn in checks if not fn(repo)])
+        check: {stdout: "['eval results', 'no secrets in git'] []", fail: "After fixing, nothing should fail."}
+        explain: "Now it's ready to share: runnable, documented, measured and safe."

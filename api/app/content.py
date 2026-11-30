@@ -320,7 +320,9 @@ def _apply_extras(tree: dict[str, Any], root: Path) -> None:
     A part already written in the topic's own file wins, so extras only fill gaps."""
     by_slug = {t["slug"]: t for lv in tree["levels"] for t in lv.get("topics", [])}
     problems = []
-    for item in _load_many(sorted((root / "extras").glob("*.yaml"))) if (root / "extras").exists() else []:
+    extras = root / "extras"
+    items = _load_many(sorted(extras.glob("*.yaml"))) if extras.exists() else []
+    for item in items:
         t = by_slug.get(item.get("topic", ""))
         if not t:
             problems.append(f"extras: unknown topic {item.get('topic')}")
