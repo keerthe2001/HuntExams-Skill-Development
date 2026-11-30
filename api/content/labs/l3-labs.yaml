@@ -1,0 +1,328 @@
+- slug: lab-meaning-map
+  title: Draw a map of meaning
+  topic: what-are-embeddings
+  body:
+    intro: >-
+      You'll give words addresses on a tiny 2D map of meaning, measure distances, and find each
+      word's nearest neighbour.
+    minutes: 10
+    steps:
+      - id: words
+        say: "Store five words with 2D addresses: [animal-ness, money-ness]."
+        starter: "import math\n"
+        show: |
+          words = {"cat": [0.9, 0.1], "kitten": [0.85, 0.15], "puppy": [0.8, 0.1], "invoice": [0.05, 0.95], "salary": [0.1, 0.9]}
+        check: {expr: "len(words) == 5", fail: "words should have 5 entries."}
+      - id: distance
+        say: "Write distance(a, b): straight-line distance between two addresses."
+        append: "\n"
+        show: |
+          def distance(a, b):
+              return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+        check: {expr: "round(distance([0, 0], [3, 4]), 2) == 5.0", fail: "distance([0, 0], [3, 4]) should be 5.0."}
+      - id: nearest
+        say: "Print the nearest neighbour of every word."
+        append: "\n"
+        show: |
+          for w in words:
+              others = [o for o in words if o != w]
+              print(w, "->", min(others, key=lambda o: distance(words[w], words[o])))
+        check: {stdout: "invoice -> salary", fail: "invoice's nearest neighbour should be salary."}
+        explain: "Animals sit near animals, money words near money words. That's what an embedding gives you."
+
+- slug: lab-normalise
+  title: Normalise vectors before storing them
+  topic: text-to-vectors
+  body:
+    intro: >-
+      You'll normalise vectors to length 1 and see why a plain dot product then works as a fair
+      similarity score, whatever the text length.
+    minutes: 10
+    steps:
+      - id: vectors
+        say: "Two texts on the same topic: a short note and a 10× longer report."
+        starter: "import math\n"
+        show: |
+          short = [3.0, 4.0]
+          long = [30.0, 40.0]
+          other = [4.0, 3.0]
+        check: {expr: "long == [30.0, 40.0]", fail: "Store short, long and other."}
+      - id: normalise
+        say: "Write normalise(v): divide every number by the vector's length."
+        append: "\n"
+        show: |
+          def normalise(v):
+              length = math.sqrt(sum(x * x for x in v))
+              return [round(x / length, 3) for x in v]
+        check: {expr: "normalise([3.0, 4.0]) == [0.6, 0.8]", fail: "normalise([3, 4]) should be [0.6, 0.8]."}
+      - id: compare
+        say: "Compare raw and normalised dot products with the 'other' vector."
+        append: "\n"
+        show: |
+          dot = lambda a, b: round(sum(x * y for x, y in zip(a, b)), 2)
+          print("raw:", dot(short, other), dot(long, other))
+          print("normalised:", dot(normalise(short), normalise(other)), dot(normalise(long), normalise(other)))
+        check: {stdout: "normalised: 0.96 0.96", fail: "Normalised scores should both be 0.96."}
+        explain: "Raw scores are 24 vs 240 just because of length. After normalising, both are 0.96."
+
+- slug: lab-model-bakeoff
+  title: Choose an embedding model with evidence
+  topic: choosing-embedding-models
+  body:
+    intro: >-
+      You'll score two embedding models on your own test queries, then pick the winner using hit
+      rate first and vector size second.
+    minutes: 12
+    steps:
+      - id: tests
+        say: "Store three test queries with the document that should come first."
+        starter: ""
+        show: |
+          tests = [("leave policy", "doc_leave"), ("விடுப்பு", "doc_leave"), ("pantry time", "doc_pantry")]
+        check: {expr: "len(tests) == 3", fail: "tests should have 3 entries."}
+      - id: results
+        say: "Store what each model returned first, and their vector sizes."
+        append: "\n"
+        show: |
+          results = {"model_a": ["doc_leave", "doc_pantry", "doc_pantry"], "model_b": ["doc_leave", "doc_leave", "doc_pantry"]}
+          dims = {"model_a": 1536, "model_b": 768}
+        check: {expr: "dims['model_b'] == 768", fail: "Store results and dims."}
+      - id: score
+        say: "Compute each model's hit rate and pick the best one (ties go to the smaller vectors)."
+        append: "\n"
+        show: |
+          def hit_rate(returned):
+              return sum(r == want for r, (_, want) in zip(returned, tests)) / len(tests)
+
+          best = max(results, key=lambda m: (hit_rate(results[m]), -dims[m]))
+          print(best, round(hit_rate(results[best]), 2))
+        check: {stdout: "model_b 1.0", fail: "It should print model_b 1.0"}
+        explain: "Model B wins on the Tamil query and its vectors are half the size: better and cheaper."
+
+- slug: lab-similarity-traps
+  title: Catch the traps in similarity
+  topic: semantic-similarity
+  body:
+    intro: >-
+      You'll measure similarity between reviews, see that opposite opinions can score high, and
+      add a simple guard against it.
+    minutes: 10
+    steps:
+      - id: cosine
+        say: "Write cosine(a, b)."
+        starter: "import math\n"
+        show: |
+          def cosine(a, b):
+              dot = sum(x * y for x, y in zip(a, b))
+              return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+        check: {expr: "round(cosine([1, 0], [1, 0]), 2) == 1.0", fail: "cosine of a vector with itself should be 1.0."}
+      - id: score
+        say: "Score two opposite reviews: [phones, love, negation]."
+        append: "\n"
+        show: |
+          love = [0.9, 0.8, 0.0]
+          not_love = [0.9, 0.7, 0.3]
+          score = round(cosine(love, not_love), 2)
+        check: {expr: "score >= 0.9", fail: "score should be above 0.9."}
+        explain: "Over 0.9, although the opinions are opposite. Similarity measures topic."
+      - id: guard
+        say: "Add a guard: treat them as the same only if both or neither are negated."
+        append: "\n"
+        show: |
+          def negated(t):
+              return any(w in t.lower().split() for w in ("not", "don't", "never"))
+
+          same = score >= 0.85 and negated("I love this phone") == negated("I don't love this phone")
+          print("same meaning:", same)
+        check: {stdout: "same meaning: False", fail: "It should print same meaning: False"}
+
+- slug: lab-cosine-vs-distance
+  title: Compare cosine and distance
+  topic: cosine-and-distance
+  body:
+    intro: >-
+      You'll compute cosine similarity and Euclidean distance for the same pairs of vectors and
+      see when they disagree.
+    minutes: 10
+    steps:
+      - id: funcs
+        say: "Write cosine(a, b) and euclid(a, b)."
+        starter: "import math\n"
+        show: |
+          def cosine(a, b):
+              dot = sum(x * y for x, y in zip(a, b))
+              return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+          def euclid(a, b):
+              return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+        check: {expr: "round(euclid([0, 0], [3, 4]), 1) == 5.0", fail: "euclid([0, 0], [3, 4]) should be 5.0."}
+      - id: pair
+        say: "Same direction, different lengths: compare both metrics."
+        append: "\n"
+        show: |
+          a, b = [2, 1], [20, 10]
+          print(round(cosine(a, b), 2), round(euclid(a, b), 1))
+        check: {stdout: "1.0 20.1", fail: "It should print 1.0 20.1"}
+        explain: "Cosine says identical direction; distance says far apart. Length decides the difference."
+      - id: opposite
+        say: "Now opposite directions: [1, 0] and [-1, 0]."
+        append: "\n"
+        show: 'print(round(cosine([1, 0], [-1, 0]), 2))'
+        check: {stdout: "-1.0", fail: "It should print -1.0"}
+        explain: "Cosine goes from -1 (opposite) through 0 (unrelated) to 1 (same direction)."
+
+- slug: lab-cluster-index
+  title: Speed up search with clusters
+  topic: vector-indexing
+  body:
+    intro: >-
+      You'll group vectors into clusters, search only the nearest cluster, and count how many
+      comparisons you saved.
+    minutes: 12
+    steps:
+      - id: clusters
+        say: "Store two clusters, each with a centre and its items."
+        starter: "import math\n"
+        show: |
+          clusters = {
+              "hr": {"centre": [0.9, 0.1], "items": {"leave": [0.88, 0.12], "salary": [0.92, 0.2], "payslip": [0.95, 0.15]}},
+              "food": {"centre": [0.1, 0.9], "items": {"pantry": [0.15, 0.85], "biryani": [0.05, 0.95], "tea": [0.2, 0.8]}},
+          }
+          dist = lambda a, b: math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+        check: {expr: "len(clusters['hr']['items']) == 3", fail: "Each cluster should have 3 items."}
+      - id: pick
+        say: "Find the nearest cluster for the query [0.87, 0.12]."
+        append: "\n"
+        show: |
+          query = [0.87, 0.12]
+          best = min(clusters, key=lambda c: dist(query, clusters[c]["centre"]))
+        check: {expr: "best == 'hr'", fail: "The nearest cluster should be hr."}
+      - id: search
+        say: "Search only inside it, and print the winner and how many vectors you compared."
+        append: "\n"
+        show: |
+          items = clusters[best]["items"]
+          winner = min(items, key=lambda n: dist(query, items[n]))
+          print(winner, "compared", 2 + len(items), "instead of", 6)
+        check: {stdout: "leave compared 5 instead of 6", fail: "It should print leave compared 5 instead of 6"}
+        explain: "2 centres + 3 items = 5 comparisons. With a million vectors and 1,000 clusters the saving is huge."
+
+- slug: lab-vector-records
+  title: Store records, not just vectors
+  topic: vector-db-architecture
+  body:
+    intro: >-
+      You'll build the record operations a vector database gives you: upsert, get and delete,
+      keyed by a stable ID.
+    minutes: 12
+    steps:
+      - id: upsert
+        say: "Write upsert(): replace a record with the same id, or add it."
+        starter: ""
+        show: |
+          records = []
+
+          def upsert(id, vector, text, **meta):
+              global records
+              records = [r for r in records if r["id"] != id]
+              records.append({"id": id, "vector": vector, "text": text, "meta": meta})
+        check: {expr: "records == []", fail: "Start with an empty list of records."}
+      - id: insert
+        say: "Insert a chunk, then insert it again with updated text."
+        append: "\n"
+        show: |
+          upsert("leave-1", [0.9, 0.1], "Casual leave is 12 days", source="policy.pdf")
+          upsert("leave-1", [0.9, 0.1], "Casual leave is 14 days", source="policy.pdf")
+        check: {expr: "len(records) == 1 and records[0]['text'] == 'Casual leave is 14 days'", fail: "There should be one record, with the new text."}
+        explain: "Same ID, so the update replaced the old version instead of creating a duplicate."
+      - id: delete
+        say: "Add a second record, delete it, and print what's left."
+        append: "\n"
+        show: |
+          upsert("pantry-1", [0.1, 0.9], "Pantry opens at 9", source="office.md")
+          records = [r for r in records if r["id"] != "pantry-1"]
+          print([(r["id"], r["meta"]["source"]) for r in records])
+        check: {stdout: "[('leave-1', 'policy.pdf')]", fail: "It should print [('leave-1', 'policy.pdf')]"}
+
+- slug: lab-metadata-filter
+  title: Filter before you rank
+  topic: metadata-filtering
+  body:
+    intro: >-
+      You'll search records with exact metadata conditions first and similarity second, and see
+      how a missing filter leaks another customer's data.
+    minutes: 10
+    steps:
+      - id: records
+        say: "Store three records with customer, year and a similarity score."
+        starter: ""
+        show: |
+          records = [
+              {"text": "Acme renews on 1 March", "customer": "acme", "year": 2024, "score": 0.81},
+              {"text": "Globex renews on 9 July", "customer": "globex", "year": 2024, "score": 0.94},
+              {"text": "Acme renewed in 2023", "customer": "acme", "year": 2023, "score": 0.88},
+          ]
+        check: {expr: "len(records) == 3", fail: "records should have 3 entries."}
+      - id: nofilter
+        say: "Search with no filter: take the highest score."
+        append: "\n"
+        show: |
+          top = max(records, key=lambda r: r["score"])["text"]
+        check: {expr: "top == 'Globex renews on 9 July'", fail: "Without a filter, Globex's record wins."}
+        explain: "That's another customer's contract. A leak."
+      - id: filter
+        say: "Filter to Acme and 2024 first, then take the best."
+        append: "\n"
+        show: |
+          kept = [r for r in records if r["customer"] == "acme" and r["year"] == 2024]
+          print(max(kept, key=lambda r: r["score"])["text"])
+        check: {stdout: "Acme renews on 1 March", fail: "It should print Acme renews on 1 March"}
+
+- slug: lab-tiny-store
+  title: Build a tiny vector store
+  topic: hands-on-vector-db
+  body:
+    intro: >-
+      You'll build a working vector store class with add, delete and filtered search, the same
+      operations a real vector database gives you.
+    minutes: 15
+    steps:
+      - id: cosine
+        say: "Write cosine(a, b)."
+        starter: "import math\n"
+        show: |
+          def cosine(a, b):
+              dot = sum(x * y for x, y in zip(a, b))
+              return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+        check: {expr: "round(cosine([1, 0], [1, 0]), 2) == 1.0", fail: "cosine of a vector with itself should be 1.0."}
+      - id: class
+        say: "Write the TinyStore class with add, delete and search."
+        append: "\n"
+        show: |
+          class TinyStore:
+              def __init__(self):
+                  self.rows = []
+
+              def add(self, id, vector, text, source):
+                  self.rows.append({"id": id, "v": vector, "text": text, "source": source})
+
+              def delete(self, id):
+                  self.rows = [r for r in self.rows if r["id"] != id]
+
+              def search(self, query, k=1, source=None):
+                  rows = [r for r in self.rows if source is None or r["source"] == source]
+                  ranked = sorted(rows, key=lambda r: cosine(query, r["v"]), reverse=True)
+                  return [r["text"] for r in ranked[:k]]
+        check: {expr: "TinyStore().search([1, 0]) == []", fail: "An empty store should return []."}
+      - id: use
+        say: "Add three rows, delete one, and search HR only."
+        append: "\n"
+        show: |
+          db = TinyStore()
+          db.add(1, [0.9, 0.1], "Casual leave is 12 days", "hr")
+          db.add(2, [0.2, 0.9], "Pantry opens at 9", "office")
+          db.add(3, [0.8, 0.3], "Old leave rule", "hr")
+          db.delete(3)
+          print(db.search([0.85, 0.2], k=2, source="hr"))
+        check: {stdout: "['Casual leave is 12 days']", fail: "It should print ['Casual leave is 12 days']"}
+        explain: "Filter, rank, return top k. That's a vector database, minus the speed tricks."

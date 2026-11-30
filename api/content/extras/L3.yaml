@@ -1,0 +1,524 @@
+# Extra parts for World 3: Embeddings & Vector Databases.
+
+- topic: what-are-embeddings
+  try_scene:
+    engine: flow
+    title: Why do embeddings need a good model?
+    track: [Texts, Embed, Map, Neighbours]
+    actors:
+      - {id: texts, label: Texts, icon: doc, x: 10, y: 50}
+      - {id: model, label: Embedding model, icon: spark, x: 38, y: 50}
+      - {id: map, label: Meaning map, icon: globe, x: 64, y: 50}
+      - {id: out, label: Neighbours, icon: list, x: 90, y: 50}
+    switches:
+      - {id: trained, label: Trained model, label_on: "ON · learned from lots of text", label_off: "OFF · random numbers", track: 1, actor: model}
+    steps:
+      - {at: 0, active: [texts], notes: {texts: "kitten · cat · invoice"}, caption: "Three texts: 'kitten', 'cat' and 'invoice'."}
+      - {at: 1, when: trained, from: texts, to: model, packet: "learned meanings", tone: good, caption: "A trained model gives each text a list of numbers based on what it means."}
+      - {at: 1, when: "!trained", from: texts, to: model, packet: "random numbers", tone: bad, caption: "An untrained model gives each text random numbers."}
+      - {at: 2, when: trained, from: model, to: map, packet: "kitten ≈ cat", tone: good, notes: {map: "kitten next to cat"}, caption: "On the map, 'kitten' lands right next to 'cat'. 'invoice' is far away."}
+      - {at: 2, when: "!trained", from: model, to: map, packet: "scattered", tone: bad, notes: {map: "no pattern"}, caption: "The points are scattered: distance means nothing."}
+      - {at: 3, when: trained, from: map, to: out, packet: "cat → kitten", tone: good, caption: "Ask for the neighbours of 'cat' and you get 'kitten'. Distance now means similar meaning."}
+      - {at: 3, when: "!trained", from: map, to: out, packet: "cat → invoice", tone: bad, caption: "The 'nearest' text to 'cat' is 'invoice'. The numbers only help if the model learned meaning."}
+  code:
+    file: meaning_map.py
+    source: |
+      import math
+
+      # Made-up 2D embeddings: [animal-ness, money-ness]
+      words = {
+          "cat": [0.9, 0.1],
+          "kitten": [0.85, 0.15],
+          "puppy": [0.8, 0.1],
+          "invoice": [0.05, 0.95],
+          "salary": [0.1, 0.9],
+      }
+
+      def distance(a, b):
+          return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+      def nearest(word):
+          others = [w for w in words if w != word]
+          return min(others, key=lambda w: distance(words[word], words[w]))
+
+      for w in words:
+          print(w, "->", nearest(w))
+    notes:
+      3: ["Each word gets an address with two numbers.", "Toy 2-dimensional embedding space."]
+      12: ["How far apart two addresses are on the map.", "Euclidean distance."]
+      15: ["The closest other word is its nearest neighbour.", "1-nearest-neighbour search."]
+      19: ["Animals find animals, money words find money words.", "Neighbourhoods reflect meaning."]
+  exercise:
+    prompt: 'Write nearest(word, words). words maps each word to its vector. Return the other word with the smallest straight-line distance to word.'
+    starter: |
+      import math
+
+      def nearest(word, words):
+          return list(words)[0]
+    tests: |
+      words = {"cat": [0.9, 0.1], "kitten": [0.85, 0.15], "invoice": [0.05, 0.95], "salary": [0.1, 0.9]}
+      assert nearest("cat", words) == "kitten", "cat's nearest neighbour is kitten."
+      assert nearest("invoice", words) == "salary", "invoice's nearest neighbour is salary."
+      assert nearest("kitten", words) == "cat", "Never return the word itself."
+    solution: |
+      import math
+
+      def nearest(word, words):
+          def dist(a, b):
+              return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+          others = [w for w in words if w != word]
+          return min(others, key=lambda w: dist(words[word], words[w]))
+
+- topic: text-to-vectors
+  try_scene:
+    engine: flow
+    title: Why normalise vectors?
+    track: [Text, Model, Normalise, Store]
+    actors:
+      - {id: text, label: Text, icon: doc, x: 10, y: 50}
+      - {id: model, label: Embedding model, icon: spark, x: 37, y: 50}
+      - {id: norm, label: Normalise, icon: settings, x: 64, y: 50}
+      - {id: db, label: Store, icon: db, x: 90, y: 50}
+    switches:
+      - {id: norm, label: Normalise, label_on: "ON · every vector has length 1", label_off: "OFF · raw lengths", track: 2, actor: norm}
+    steps:
+      - {at: 0, active: [text], notes: {text: "short note · long report"}, caption: "A short note and a long report are about the same topic."}
+      - {at: 1, from: text, to: model, packet: "[3, 4] · [30, 40]", tone: ask, caption: "Some models return vectors with different lengths. The long report's vector is 10× longer."}
+      - {at: 2, when: norm, from: model, to: norm, packet: "[0.6, 0.8] · [0.6, 0.8]", tone: good, notes: {norm: "length 1 each"}, caption: "Normalising divides each vector by its length. Both become [0.6, 0.8]: same direction, same meaning."}
+      - {at: 2, when: "!norm", active: [model], tone: bad, notes: {model: "lengths differ 10×"}, caption: "Without normalising, the raw lengths stay."}
+      - {at: 3, when: norm, from: norm, to: db, packet: "fair comparisons", tone: good, caption: "Now a simple dot product works as a similarity score, whatever the text length."}
+      - {at: 3, when: "!norm", from: model, to: db, packet: "long text wins", tone: bad, caption: "A dot-product search now favours long texts just for being long. Normalise before you store."}
+
+- topic: choosing-embedding-models
+  try_scene:
+    engine: flow
+    title: Why test models on your own data?
+    track: [Your queries, Model, Score, Choice]
+    actors:
+      - {id: q, label: Your test set, icon: list, x: 10, y: 50}
+      - {id: model, label: Embedding model, icon: spark, x: 38, y: 50}
+      - {id: score, label: Hit rate, icon: gauge, x: 64, y: 50}
+      - {id: pick, label: Choice, icon: check, x: 90, y: 50}
+    switches:
+      - {id: own, label: Test on your data, label_on: "ON · 30 real Tamil + English queries", label_off: "OFF · trust a public leaderboard", track: 0, actor: q}
+    steps:
+      - {at: 0, when: own, active: [q], tone: good, notes: {q: "30 real queries"}, caption: "You collect 30 real questions from your users, in Tamil and English, with the right documents."}
+      - {at: 0, when: "!own", active: [q], tone: bad, notes: {q: "English benchmark"}, caption: "You pick the model at the top of a public, English-only leaderboard."}
+      - {at: 1, when: own, from: q, to: model, packet: "run model A and B", tone: ask, caption: "Run two candidate models on your own questions."}
+      - {at: 1, when: "!own", from: q, to: model, packet: "model A (top rank)", tone: ask, caption: "Model A ranks first on the leaderboard."}
+      - {at: 2, when: own, from: model, to: score, packet: "A 61% · B 87%", tone: good, notes: {score: "B wins on Tamil"}, caption: "On your data, B finds the right document 87% of the time. A, the leaderboard winner, only 61%."}
+      - {at: 2, when: "!own", active: [score], tone: bad, notes: {score: "never measured"}, caption: "You never measure it on your users' questions."}
+      - {at: 3, when: own, from: score, to: pick, packet: "choose B", tone: good, caption: "You choose B with evidence. A leaderboard is a shortlist, not a decision."}
+      - {at: 3, when: "!own", from: model, to: pick, packet: "choose A", tone: bad, caption: "A struggles with Tamil, and your users get worse results."}
+  code:
+    file: compare_models.py
+    source: |
+      # Each test: a query and the document that should come back first.
+      tests = [("leave policy", "doc_leave"), ("விடுப்பு", "doc_leave"), ("pantry time", "doc_pantry")]
+
+      # What each candidate model actually returned first for each query.
+      results = {
+          "model_a": ["doc_leave", "doc_pantry", "doc_pantry"],
+          "model_b": ["doc_leave", "doc_leave", "doc_pantry"],
+      }
+      dims = {"model_a": 1536, "model_b": 768}
+
+      def hit_rate(returned):
+          hits = sum(r == want for r, (_, want) in zip(returned, tests))
+          return round(hits / len(tests), 2)
+
+      for name, returned in results.items():
+          print(name, "hit rate:", hit_rate(returned), "| dims:", dims[name])
+    notes:
+      2: ["Your own test set: real queries with known answers.", "Labelled evaluation set from production traffic."]
+      5: ["What each model returned for each query.", "Top-1 retrieval results per model."]
+      9: ["Vector size affects storage and search cost.", "Embedding dimensionality."]
+      11: ["Hit rate: how often the right document came first.", "Hit@1 metric."]
+      15: ["Model B wins on Tamil and is half the size.", "Choose on task metric, then cost."]
+  exercise:
+    prompt: 'Write best_model(results, tests). results maps a model name to the list of documents it returned first, in the same order as tests (a list of (query, wanted_doc)). Return the model name with the highest hit rate.'
+    starter: |
+      def best_model(results, tests):
+          return list(results)[0]
+    tests: |
+      tests = [("q1", "d1"), ("q2", "d1"), ("q3", "d2")]
+      results = {"a": ["d1", "d2", "d2"], "b": ["d1", "d1", "d2"], "c": ["d2", "d2", "d1"]}
+      assert best_model(results, tests) == "b", "b gets all 3 right."
+      assert best_model({"x": ["d2", "d2", "d2"], "y": ["d1", "d1", "d1"]}, tests) == "y", "y gets 2 of 3."
+    solution: |
+      def best_model(results, tests):
+          def hits(returned):
+              return sum(r == want for r, (_, want) in zip(returned, tests))
+          return max(results, key=lambda name: hits(results[name]))
+
+- topic: semantic-similarity
+  try_scene:
+    engine: flow
+    title: When does similarity get it wrong?
+    track: [Two texts, Similarity, Check, Verdict]
+    actors:
+      - {id: texts, label: Two reviews, icon: doc, x: 10, y: 50}
+      - {id: sim, label: Similarity, icon: gauge, x: 38, y: 50}
+      - {id: check, label: Negation check, icon: shield, x: 64, y: 50}
+      - {id: out, label: Verdict, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: check, label: Extra check, label_on: "ON · look for 'not' / 'don't'", label_off: "OFF · trust the score", track: 2, actor: check}
+    steps:
+      - {at: 0, active: [texts], notes: {texts: "'I love this phone' · 'I don't love this phone'"}, caption: "Two reviews with opposite meanings but nearly the same words."}
+      - {at: 1, from: texts, to: sim, packet: "similarity 0.93", tone: bad, caption: "The embeddings say they're 93% similar: they're about the same topic."}
+      - {at: 2, when: check, from: sim, to: check, packet: "one has 'don't'", tone: good, notes: {check: "opposite opinion"}, caption: "A simple check notices one review is negated."}
+      - {at: 2, when: "!check", active: [sim], tone: bad, caption: "With no extra check, a high score looks like 'same meaning'."}
+      - {at: 3, when: check, from: check, to: out, packet: "same topic, opposite opinion", tone: good, caption: "Correct: same topic, opposite opinion. Similarity measures topic, not truth or sentiment."}
+      - {at: 3, when: "!check", from: sim, to: out, packet: "duplicates", tone: bad, caption: "Marked as duplicates. A happy and an angry customer are treated as the same."}
+  code:
+    file: similarity.py
+    source: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+      # Made-up embeddings: [phones, love, negation]
+      reviews = {
+          "I love this phone": [0.9, 0.8, 0.0],
+          "I don't love this phone": [0.9, 0.7, 0.3],
+          "Great biryani": [0.0, 0.6, 0.0],
+      }
+
+      base = reviews["I love this phone"]
+      for text, vec in reviews.items():
+          print(round(cosine(base, vec), 2), text)
+
+      def negated(text):
+          return any(w in text.lower().split() for w in ("not", "don't", "never", "no"))
+
+      print("negated:", negated("I don't love this phone"))
+    notes:
+      3: ["cosine(): how similar two meanings are.", "Cosine similarity."]
+      7: ["The second review is negated but uses the same words.", "Embeddings capture topic more than polarity."]
+      15: ["Compare every review with the first one.", "Score against an anchor."]
+      18: ["A simple extra check for negation words.", "Cheap heuristic guard on top of similarity."]
+  exercise:
+    prompt: 'Write same_meaning(a_text, b_text, score). Return True only if score is at least 0.85 and the two texts agree on negation: both contain a negation word ("not", "don''t" or "never"), or neither does.'
+    starter: |
+      def same_meaning(a_text, b_text, score):
+          return score >= 0.85
+    tests: |
+      assert same_meaning("I love it", "I really love it", 0.95) is True, "High score, no negation: same."
+      assert same_meaning("I love it", "I don't love it", 0.93) is False, "One is negated: not the same."
+      assert same_meaning("I love it", "Pasta recipe", 0.2) is False, "Low score: not the same."
+      assert same_meaning("I don't like it", "I never like it", 0.9) is True, "Both negated: same."
+    solution: |
+      def same_meaning(a_text, b_text, score):
+          def neg(t):
+              return any(w in t.lower().split() for w in ("not", "don't", "never"))
+          return score >= 0.85 and neg(a_text) == neg(b_text)
+
+- topic: cosine-and-distance
+  try_scene:
+    engine: flow
+    title: Cosine or distance?
+    track: [Two vectors, Metric, Score]
+    actors:
+      - {id: vecs, label: Vectors, icon: grid, x: 12, y: 50}
+      - {id: metric, label: Metric, icon: gauge, x: 48, y: 50}
+      - {id: out, label: Verdict, icon: chat, x: 86, y: 50}
+    switches:
+      - {id: cos, label: Use cosine, label_on: "ON · compare direction", label_off: "OFF · straight-line distance", track: 1, actor: metric}
+    steps:
+      - {at: 0, active: [vecs], notes: {vecs: "[2, 1] and [20, 10]"}, caption: "A short text gives [2, 1]; a long text on the same topic gives [20, 10]. Same direction, very different lengths."}
+      - {at: 1, when: cos, from: vecs, to: metric, packet: "angle = 0°", tone: good, notes: {metric: "cosine = 1.0"}, caption: "Cosine looks only at direction. Both point the same way: similarity 1.0."}
+      - {at: 1, when: "!cos", from: vecs, to: metric, packet: "distance = 20.1", tone: bad, notes: {metric: "far apart"}, caption: "Straight-line distance is 20.1: the long vector is far away."}
+      - {at: 2, when: cos, from: metric, to: out, packet: "same topic", tone: good, caption: "Cosine says 'same topic'. That's why it's the default for text."}
+      - {at: 2, when: "!cos", from: metric, to: out, packet: "unrelated", tone: bad, caption: "Distance says 'unrelated', only because one text is longer. For normalised vectors, both agree."}
+
+- topic: vector-indexing
+  try_scene:
+    engine: flow
+    title: Why build an index?
+    track: [Query, Index, Compare, Result]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: idx, label: Index, icon: layers, x: 38, y: 50}
+      - {id: vecs, label: 1M vectors, icon: db, x: 64, y: 50}
+      - {id: out, label: Top 5, icon: list, x: 90, y: 50}
+    switches:
+      - {id: idx, label: Index, label_on: "ON · search only the nearest clusters", label_off: "OFF · compare with every vector", track: 1, actor: idx}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'leave policy'"}, caption: "A query arrives. There are a million stored vectors."}
+      - {at: 1, when: idx, from: q, to: idx, packet: "nearest 3 of 1,000 clusters", tone: good, notes: {idx: "pick 3 clusters"}, caption: "The index has grouped similar vectors into clusters in advance. It finds the 3 clusters nearest the query."}
+      - {at: 1, when: "!idx", from: q, to: vecs, packet: "compare with all 1,000,000", tone: bad, caption: "No index: the query is compared with every single vector."}
+      - {at: 2, when: idx, from: idx, to: vecs, packet: "3,000 comparisons", tone: good, notes: {vecs: "0.3% checked"}, caption: "Only 3,000 vectors are compared: 300× less work."}
+      - {at: 2, when: "!idx", active: [vecs], tone: bad, notes: {vecs: "1,000,000 checked"}, caption: "A million comparisons for every query."}
+      - {at: 3, when: idx, from: vecs, to: out, packet: "12 ms · 98% recall", tone: good, caption: "Answers in 12 ms, finding 98% of the true top 5. A tiny accuracy cost for a huge speed-up."}
+      - {at: 3, when: "!idx", from: vecs, to: out, packet: "900 ms · 100% recall", tone: bad, caption: "Perfect, but 900 ms per query. At scale, that's too slow."}
+  code:
+    file: clusters.py
+    source: |
+      import math
+
+      def dist(a, b):
+          return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+      # Vectors grouped in advance into clusters, each with a centre.
+      clusters = {
+          "hr": {"centre": [0.9, 0.1], "items": {"leave": [0.88, 0.12], "salary": [0.92, 0.2]}},
+          "food": {"centre": [0.1, 0.9], "items": {"pantry": [0.15, 0.85], "biryani": [0.05, 0.95]}},
+      }
+
+      def search(query):
+          # 1. Find the nearest cluster centre. 2. Search only inside it.
+          best = min(clusters, key=lambda c: dist(query, clusters[c]["centre"]))
+          items = clusters[best]["items"]
+          checked = len(items)
+          winner = min(items, key=lambda name: dist(query, items[name]))
+          return winner, best, checked
+
+      print(search([0.86, 0.1]))
+    notes:
+      6: ["Vectors are grouped into clusters ahead of time.", "IVF-style partitioning with centroids."]
+      12: ["Search in two steps instead of checking everything.", "Coarse-then-fine search."]
+      14: ["Step 1: which cluster is closest?", "Nearest centroid."]
+      17: ["Step 2: compare only with that cluster's items.", "Search a single partition (nprobe = 1)."]
+      20: ["It checked 2 vectors instead of 4.", "Fewer distance computations."]
+  exercise:
+    prompt: 'Write nearest_cluster(query, centres). centres maps a cluster name to its centre vector. Return the name of the cluster whose centre is closest to query (straight-line distance).'
+    starter: |
+      import math
+
+      def nearest_cluster(query, centres):
+          return list(centres)[-1]
+    tests: |
+      centres = {"hr": [0.9, 0.1], "food": [0.1, 0.9], "sport": [0.5, 0.5]}
+      assert nearest_cluster([0.85, 0.15], centres) == "hr", "Closest to hr."
+      assert nearest_cluster([0.2, 0.8], centres) == "food", "Closest to food."
+      assert nearest_cluster([0.55, 0.45], centres) == "sport", "Closest to sport."
+    solution: |
+      import math
+
+      def nearest_cluster(query, centres):
+          def dist(a, b):
+              return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+          return min(centres, key=lambda c: dist(query, centres[c]))
+
+- topic: vector-db-architecture
+  try_scene:
+    engine: flow
+    title: Why store text and metadata with the vector?
+    track: [Insert, Store, Search, Answer]
+    actors:
+      - {id: app, label: App, icon: code, x: 10, y: 50}
+      - {id: db, label: Vector DB, icon: db, x: 40, y: 50}
+      - {id: res, label: Results, icon: list, x: 68, y: 50}
+      - {id: llm, label: Model, icon: brain, x: 92, y: 50}
+    switches:
+      - {id: full, label: Full records, label_on: "ON · id + vector + text + metadata", label_off: "OFF · vectors only", track: 1, actor: db}
+    steps:
+      - {at: 0, from: app, to: db, packet: "insert chunk", tone: ask, caption: "Your app inserts a chunk of the leave policy."}
+      - {at: 1, when: full, active: [db], tone: good, notes: {db: "id · vector · text · source · date"}, caption: "The record holds an ID, the vector, the original text and metadata such as source and date."}
+      - {at: 1, when: "!full", active: [db], tone: bad, notes: {db: "vector only"}, caption: "Only the vector is stored."}
+      - {at: 2, when: full, from: db, to: res, packet: "text + 'policy.pdf p4'", tone: good, caption: "A search returns the matching text and where it came from."}
+      - {at: 2, when: "!full", from: db, to: res, packet: "[0.12, 0.88, …]", tone: bad, caption: "A search returns a list of numbers. You can't turn numbers back into text."}
+      - {at: 3, when: full, from: res, to: llm, packet: "cited answer", tone: good, caption: "The model answers from the text and cites the source."}
+      - {at: 3, when: "!full", from: res, to: llm, packet: "nothing to read", tone: bad, caption: "The model has nothing to read. Always keep the text and metadata next to the vector."}
+  code:
+    file: records.py
+    source: |
+      # A vector database stores records, not just vectors.
+      records = []
+
+      def upsert(id, vector, text, **metadata):
+          # Replace a record with the same id, otherwise add it.
+          global records
+          records = [r for r in records if r["id"] != id]
+          records.append({"id": id, "vector": vector, "text": text, "meta": metadata})
+
+      def get(id):
+          return next((r for r in records if r["id"] == id), None)
+
+      def delete(id):
+          global records
+          records = [r for r in records if r["id"] != id]
+
+      upsert("leave-1", [0.9, 0.1], "Casual leave is 12 days", source="policy.pdf", page=4)
+      upsert("leave-1", [0.9, 0.1], "Casual leave is 14 days", source="policy.pdf", page=4)
+      upsert("pantry-1", [0.1, 0.9], "Pantry opens at 9", source="office.md")
+      print(len(records), get("leave-1")["text"], get("leave-1")["meta"])
+      delete("pantry-1")
+      print([r["id"] for r in records])
+    notes:
+      2: ["The database: a list of records.", "In-memory stand-in for a vector store."]
+      4: ["upsert = update if it exists, insert if not.", "Idempotent write keyed by a stable id."]
+      7: ["Remove the old version first, so there's never a duplicate.", "Replace semantics."]
+      10: ["Look a record up by its ID.", "Point lookup."]
+      13: ["Delete removes it, so it never shows up in searches.", "Hard delete."]
+      18: ["Same id again: the policy changed, so it replaces the old text.", "Re-ingesting updates instead of duplicating."]
+  exercise:
+    prompt: 'Write upsert(records, record). records is a list of dicts with an "id". Return a new list where any record with the same id is replaced by record; if there was none, record is added at the end.'
+    starter: |
+      def upsert(records, record):
+          return records + [record]
+    tests: |
+      rows = [{"id": "a", "text": "old"}, {"id": "b", "text": "B"}]
+      out = upsert(rows, {"id": "a", "text": "new"})
+      assert len(out) == 2, "Replacing must not create a duplicate."
+      assert {"id": "a", "text": "new"} in out, "The new version is stored."
+      assert len(upsert(rows, {"id": "c", "text": "C"})) == 3, "A new id is added."
+    solution: |
+      def upsert(records, record):
+          return [r for r in records if r["id"] != record["id"]] + [record]
+
+- topic: metadata-filtering
+  try_scene:
+    engine: flow
+    title: What does a filter protect?
+    track: [Query, Filter, Rank, Result]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: filter, label: Filter, icon: filter, x: 38, y: 50}
+      - {id: rank, label: Similarity, icon: gauge, x: 64, y: 50}
+      - {id: out, label: Result, icon: doc, x: 90, y: 50}
+    switches:
+      - {id: filter, label: Customer filter, label_on: "ON · customer = acme only", label_off: "OFF · search everyone's documents", track: 1, actor: filter}
+    steps:
+      - {at: 0, active: [q], notes: {q: "Acme asks: 'our contract renewal date?'"}, caption: "A user from the company Acme asks about their contract."}
+      - {at: 1, when: filter, from: q, to: filter, packet: "customer == 'acme'", tone: good, notes: {filter: "120 of 50,000 docs"}, caption: "The filter first keeps only Acme's documents. It's exact, not fuzzy."}
+      - {at: 1, when: "!filter", from: q, to: rank, packet: "all 50,000 docs", tone: bad, caption: "No filter: the search runs over every customer's contracts."}
+      - {at: 2, when: filter, from: filter, to: rank, packet: "rank Acme docs", tone: good, caption: "Similarity ranks only those 120 documents."}
+      - {at: 2, when: "!filter", active: [rank], tone: bad, notes: {rank: "Globex contract scores 0.94"}, caption: "Another customer's contract happens to score highest."}
+      - {at: 3, when: filter, from: rank, to: out, packet: "Acme: renews 1 March", tone: good, caption: "The right answer, from the right customer."}
+      - {at: 3, when: "!filter", from: rank, to: out, packet: "Globex: renews 9 July", tone: bad, caption: "Another customer's private data leaks to Acme. Hard rules belong in filters, never in similarity."}
+  code:
+    file: filters.py
+    source: |
+      records = [
+          {"text": "Acme renews on 1 March", "customer": "acme", "year": 2024, "score": 0.81},
+          {"text": "Globex renews on 9 July", "customer": "globex", "year": 2024, "score": 0.94},
+          {"text": "Acme renewed on 1 March 2023", "customer": "acme", "year": 2023, "score": 0.88},
+      ]
+
+      def search(records, k=1, **where):
+          # Filter first (exact conditions), then rank by similarity.
+          kept = [r for r in records if all(r.get(key) == value for key, value in where.items())]
+          ranked = sorted(kept, key=lambda r: r["score"], reverse=True)
+          return [r["text"] for r in ranked[:k]]
+
+      print("no filter:", search(records))
+      print("acme only:", search(records, customer="acme"))
+      print("acme, 2024:", search(records, customer="acme", year=2024))
+    notes:
+      1: ["Each record has text, metadata and a similarity score for this query.", "Pre-computed scores for clarity."]
+      7: ["Filters are exact conditions passed as keyword arguments.", "Pre-filtering on metadata."]
+      9: ["Keep only the records that match every condition.", "Conjunctive (AND) filter."]
+      10: ["Then rank what's left by similarity.", "Top-k over the filtered set."]
+      13: ["Without a filter, another customer's contract wins.", "Cross-tenant leak."]
+      15: ["Customer and year together give the current Acme contract.", "Multiple filters combine."]
+  exercise:
+    prompt: 'Write search(records, k, **where). Keep only records where every key in where matches exactly, then return the text of the top k by "score", highest first.'
+    starter: |
+      def search(records, k, **where):
+          ranked = sorted(records, key=lambda r: r["score"], reverse=True)
+          return [r["text"] for r in ranked[:k]]
+    tests: |
+      rows = [
+          {"text": "A1", "customer": "acme", "year": 2024, "score": 0.8},
+          {"text": "G1", "customer": "globex", "year": 2024, "score": 0.95},
+          {"text": "A0", "customer": "acme", "year": 2023, "score": 0.9},
+      ]
+      assert search(rows, 1, customer="acme") == ["A0"], "Only Acme records, best first."
+      assert search(rows, 2, customer="acme", year=2024) == ["A1"], "All conditions must match."
+      assert search(rows, 1) == ["G1"], "No filter means search everything."
+    solution: |
+      def search(records, k, **where):
+          kept = [r for r in records if all(r.get(key) == value for key, value in where.items())]
+          ranked = sorted(kept, key=lambda r: r["score"], reverse=True)
+          return [r["text"] for r in ranked[:k]]
+
+- topic: similarity-search
+  try_scene:
+    engine: flow
+    title: Why set a minimum score?
+    track: [Query, Search, Threshold, Answer]
+    actors:
+      - {id: q, label: Query, icon: search, x: 10, y: 50}
+      - {id: db, label: Vector store, icon: db, x: 38, y: 50}
+      - {id: gate, label: Min score 0.75, icon: filter, x: 64, y: 50}
+      - {id: llm, label: Model, icon: brain, x: 90, y: 50}
+    switches:
+      - {id: gate, label: Minimum score, label_on: "ON · drop results below 0.75", label_off: "OFF · always pass the top 3", track: 2, actor: gate}
+    steps:
+      - {at: 0, active: [q], notes: {q: "'Who won the 1983 World Cup?'"}, caption: "Someone asks your HR bot about cricket. Nothing in the HR documents is about cricket."}
+      - {at: 1, from: q, to: db, packet: "top 3", tone: ask, notes: {db: "0.41 · 0.38 · 0.35"}, caption: "Similarity search always returns the top 3, even if they're poor matches."}
+      - {at: 2, when: gate, from: db, to: gate, packet: "all below 0.75", tone: good, notes: {gate: "0 results pass"}, caption: "A minimum score drops weak matches. Nothing passes."}
+      - {at: 2, when: "!gate", from: db, to: llm, packet: "3 unrelated chunks", tone: bad, caption: "Without a minimum, three unrelated HR chunks go to the model."}
+      - {at: 3, when: gate, from: gate, to: llm, packet: "no context", tone: good, notes: {llm: "'I don't know'"}, caption: "The model is told there's no relevant context and says so honestly."}
+      - {at: 3, when: "!gate", active: [llm], tone: bad, notes: {llm: "invents an answer"}, caption: "The model tries to use irrelevant text and makes something up. Set a threshold."}
+
+- topic: hands-on-vector-db
+  try_scene:
+    engine: flow
+    title: What does each part of the store do?
+    track: [Add, Filter, Rank, Return]
+    actors:
+      - {id: add, label: add(), icon: box, x: 10, y: 50}
+      - {id: filter, label: Filter, icon: filter, x: 37, y: 50}
+      - {id: rank, label: Rank, icon: gauge, x: 64, y: 50}
+      - {id: out, label: Top k, icon: list, x: 90, y: 50}
+    switches:
+      - {id: filter, label: Source filter, label_on: "ON · source = 'hr'", label_off: "OFF · every source", track: 1, actor: filter}
+      - {id: rank, label: Ranking, label_on: "ON · sort by cosine", label_off: "OFF · insertion order", track: 2, actor: rank}
+    steps:
+      - {at: 0, active: [add], notes: {add: "3 rows stored"}, caption: "Three rows are stored: two HR policies and one office note."}
+      - {at: 1, when: filter, from: add, to: filter, packet: "source == 'hr'", tone: good, notes: {filter: "2 rows left"}, caption: "The filter keeps only HR rows."}
+      - {at: 1, when: "!filter", from: add, to: filter, packet: "all 3 rows", tone: bad, notes: {filter: "pantry note included"}, caption: "No filter: the pantry note stays in."}
+      - {at: 2, when: rank, from: filter, to: rank, packet: "sort by cosine", tone: good, notes: {rank: "leave 0.99 first"}, caption: "Ranking sorts the rows by similarity to the query about leave."}
+      - {at: 2, when: "!rank", from: filter, to: rank, packet: "insertion order", tone: bad, notes: {rank: "first added comes first"}, caption: "No ranking: rows come back in the order they were added."}
+      - {at: 3, when: rank, from: rank, to: out, packet: "Casual leave is 12 days", tone: good, caption: "Filter + rank returns the best HR answer. Each line of the store has a job."}
+      - {at: 3, when: "!rank", from: rank, to: out, packet: "whatever was added first", tone: bad, caption: "Without ranking you get the first row added, not the best. Switch both on to see the right result."}
+  exercise:
+    prompt: 'Add a delete(id) method to TinyStore that removes the row with that id, so it never shows up in search again.'
+    starter: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b)))
+
+      class TinyStore:
+          def __init__(self):
+              self.rows = []
+
+          def add(self, id, vector, text):
+              self.rows.append({"id": id, "v": vector, "text": text})
+
+          def search(self, query, k=1):
+              ranked = sorted(self.rows, key=lambda r: cosine(query, r["v"]), reverse=True)
+              return [r["text"] for r in ranked[:k]]
+    tests: |
+      db = TinyStore()
+      db.add(1, [0.9, 0.1], "Casual leave is 12 days")
+      db.add(2, [0.8, 0.2], "Old leave rule")
+      db.delete(1)
+      assert db.search([0.9, 0.1]) == ["Old leave rule"], "Deleted rows must not be returned."
+      assert len(db.rows) == 1, "Exactly one row should remain."
+    solution: |
+      import math
+
+      def cosine(a, b):
+          dot = sum(x * y for x, y in zip(a, b))
+          return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b)))
+
+      class TinyStore:
+          def __init__(self):
+              self.rows = []
+
+          def add(self, id, vector, text):
+              self.rows.append({"id": id, "v": vector, "text": text})
+
+          def delete(self, id):
+              self.rows = [r for r in self.rows if r["id"] != id]
+
+          def search(self, query, k=1):
+              ranked = sorted(self.rows, key=lambda r: cosine(query, r["v"]), reverse=True)
+              return [r["text"] for r in ranked[:k]]
