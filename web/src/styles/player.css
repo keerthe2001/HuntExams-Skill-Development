@@ -132,6 +132,9 @@ html.in-player, html.in-player body { height: 100%; overflow: hidden; }
 /* Code lines size themselves to the space: long examples get a smaller font, never a scrollbar. */
 .b-lines { flex: 1; min-height: 0; container-type: size; padding: 8px 0; display: flex; flex-direction: column; }
 .b-line { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 14px; align-items: center; padding: 0 16px; font-family: var(--font-mono); font-size: clamp(12.5px, calc(100cqh / var(--n) / var(--lh, 1.7)), 17px); line-height: var(--lh, 1.7); white-space: pre; border-left: 3px solid transparent; }
+.b-more { all: unset; box-sizing: border-box; cursor: pointer; padding: 0 16px; font-family: var(--font-mono); font-size: clamp(12.5px, calc(100cqh / var(--n) / var(--lh, 1.7)), 15px); line-height: var(--lh, 1.7); color: var(--code-dim); }
+.b-more:hover:not(:disabled) { color: var(--code-fg); background: rgb(255 255 255 / .04); }
+.b-more:disabled { cursor: default; opacity: .6; }
 .b-line .n { color: var(--code-dim); min-width: 1.6em; text-align: right; }
 .b-line .src { overflow: hidden; text-overflow: ellipsis; }
 .b-line:hover { background: rgb(255 255 255 / .04); }
@@ -203,6 +206,7 @@ html.in-player, html.in-player body { height: 100%; overflow: hidden; }
 .p-qfit .ord > div { font-size: 15px; }
 .p-qfit .ord .n, .p-qfit .cl .n { font-size: 14px; }
 .p-qfit .cl { font-size: 15px; }
+.p-qfit .label, .p-qfit .xp, .p-qfit .pill { font-size: 15px; }
 .p-qnav { display: flex; align-items: center; gap: 10px; }
 .p-qnav > span { font-size: 14px; color: var(--faint); }
 .p-qnav .p-carddots { flex: none; }
@@ -268,7 +272,7 @@ html.in-player, html.in-player body { height: 100%; overflow: hidden; }
 .ss-steps button.done i { border-color: var(--brand); background: var(--brand); color: var(--brand-on); }
 .ss-steps button.off i { border-color: var(--bad); color: var(--bad); }
 .ss-cap { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 16px 18px; border-radius: 14px; background: var(--card-2); display: flex; align-items: flex-start; }
-.ss-cap p { margin: 0; font-size: 20px; line-height: 1.5; color: var(--fg); animation: p-in .35s ease both; }
+.ss-cap p { margin: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.5; color: var(--fg); animation: p-in .35s ease both; }
 .ss-cap.bad { background: var(--bad-soft); }
 @container stage (min-width: 601px) { .ss:has(.with-notes) { grid-template-columns: minmax(0, 1fr) clamp(270px, 30%, 400px); } }
 /* With the notes in the column: the caption takes what it needs, the notes take the rest. */
@@ -457,6 +461,10 @@ html.in-player, html.in-player body { height: 100%; overflow: hidden; }
 
 /* ---------------------------------------------------------------- tablet and small laptops */
 @media (max-width: 1180px) {
+  /* The title gets its own row; the steps and Next sit on the row below, right-aligned. */
+  .p-head { flex-wrap: wrap; row-gap: 8px; }
+  .p-title { flex: 1 1 calc(100% - 64px); }
+  .p-nav { margin-left: auto; }
   .p-body { grid-template-columns: minmax(0, 1fr); }
   .p-comp { display: none; }
   .p-menu-btn { display: inline-grid; }

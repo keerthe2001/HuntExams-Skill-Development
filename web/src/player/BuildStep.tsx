@@ -3,7 +3,7 @@
 //                 the live run on the right (what this line did, variables, output).
 //   Your turn:    the task and an editor on the left, the result on the right.
 // Phones use tap-to-build blocks for the exercise.
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { CodeEditor, type EditorHandle } from "@/code/CodeEditor";
 import { reportRun } from "@/code/CodeSection";
@@ -91,6 +91,29 @@ function ExampleRun({ code, tabs }: { code: Code; tabs?: ReactNode }) {
   const lines = code.source.replace(/\n$/, "").split("\n");
   const note = (n: number) => code.notes?.[String(n)]?.[0];
   const live = run.cur?.line ?? null;
+  // Long examples never shrink below a readable size or scroll: the panel shows a window of
+  // lines that follows the running (or selected) line, with ▲ / ▼ to move it by hand.
+  const box = useRef<HTMLDivElement>(null);
+  const [cap, setCap] = useState(999);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const fit = () => setCap(Math.max(6, Math.floor((el.clientHeight - 16) / (13 * 1.45))));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const windowed = lines.length > cap;
+  const rows = windowed ? cap - 2 : lines.length;
+  const [top, setTop] = useState(0);
+  const focus = (live ?? sel ?? 0) - 1;
+  useEffect(() => {
+    if (!windowed || focus < 0) return;
+    setTop((t) => (focus < t ? Math.max(0, focus - 1) : focus >= t + rows ? Math.min(lines.length - rows, focus - rows + 2) : t));
+  }, [focus, windowed, rows, lines.length]);
+  const start = windowed ? Math.min(top, lines.length - rows) : 0;
+  const shown = lines.slice(start, start + rows);
   const go = async () => {
     setErr(""); setSel(null);
     try { run.start(code.source, await sandbox.run({ src: code.source, trace: true })); void reportRun(Boolean(user), celebrate); }
@@ -102,12 +125,25 @@ function ExampleRun({ code, tabs }: { code: Code; tabs?: ReactNode }) {
         <div className="b-head">{tabs ?? <span>{code.file}</span>}
           <button type="button" className="b-runbtn" onClick={() => void go()} disabled={status === "loading" || status === "running"}>▶ Run and watch</button>
         </div>
-        <div className="b-lines" style={{ ["--n" as string]: lines.length, ["--lh" as string]: lines.length > 14 ? 1.42 : 1.7 }}>
-          {lines.map((l, k) => (
-            <button key={k} type="button" className={`b-line ${live === k + 1 ? "live" : ""} ${sel === k + 1 ? "sel" : ""}`} onClick={() => setSel(sel === k + 1 ? null : k + 1)}>
-              <span className="n">{k + 1}</span><span className="src">{highlight(l)}</span>
+        <div ref={box} className="b-lines" style={{ ["--n" as string]: windowed ? cap : lines.length, ["--lh" as string]: windowed ? 1.45 : lines.length > 14 ? 1.42 : 1.7 }}>
+          {windowed && (
+            <button type="button" className="b-more" disabled={start === 0} onClick={() => setTop(Math.max(0, start - rows + 2))}>
+              ▲ {start > 0 ? `${start} more line${start === 1 ? "" : "s"} above` : "top of file"}
             </button>
-          ))}
+          )}
+          {shown.map((l, j) => {
+            const k = start + j;
+            return (
+              <button key={k} type="button" className={`b-line ${live === k + 1 ? "live" : ""} ${sel === k + 1 ? "sel" : ""}`} onClick={() => setSel(sel === k + 1 ? null : k + 1)}>
+                <span className="n">{k + 1}</span><span className="src">{highlight(l)}</span>
+              </button>
+            );
+          })}
+          {windowed && (
+            <button type="button" className="b-more" disabled={start + rows >= lines.length} onClick={() => setTop(Math.min(lines.length - rows, start + rows - 2))}>
+              ▼ {start + rows < lines.length ? `${lines.length - start - rows} more lines below` : "end of file"}
+            </button>
+          )}
         </div>
       </div>
       <RunPanel run={run} note={err ? <span>{err}</span> : sel ? <><b>Line {sel}:</b> {note(sel) ?? (lines[sel - 1]?.trim() ? "This line supports the ones around it." : "A blank line, just for readability.")}</> : null}
