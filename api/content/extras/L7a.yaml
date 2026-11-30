@@ -1,0 +1,492 @@
+# Extra parts for World 7 (part 1): architecture, APIs, serving, containers, deployment, observability.
+
+- topic: production-architecture
+  try_scene:
+    engine: flow
+    title: What protects the model in production?
+    track: [Users, Gateway, Cache, Model]
+    actors:
+      - {id: users, label: 1,000 users, icon: users, x: 10, y: 50}
+      - {id: gw, label: API + rate limit, icon: shield, x: 38, y: 50}
+      - {id: cache, label: Cache, icon: bolt, x: 64, y: 24}
+      - {id: llm, label: Model, icon: brain, x: 88, y: 64}
+    switches:
+      - {id: gw, label: Rate limit + cache, label_on: "ON · limit per user, cache repeats", label_off: "OFF · every request goes to the model", track: 1, actor: gw}
+    steps:
+      - {at: 0, active: [users], notes: {users: "launch day · 50 req/s"}, caption: "Launch day: 50 requests a second. One script is sending 30 of them."}
+      - {at: 1, when: gw, from: users, to: gw, packet: "check limits", tone: good, notes: {gw: "script blocked at 5/min"}, caption: "The API checks each request and limits the script to 5 a minute."}
+      - {at: 1, when: "!gw", from: users, to: llm, packet: "50 req/s", tone: bad, caption: "With no protection, every request goes straight to the model."}
+      - {at: 2, when: gw, from: gw, to: cache, packet: "seen this question?", tone: good, notes: {cache: "60% answered instantly"}, caption: "Repeated questions are answered from the cache."}
+      - {at: 2, when: "!gw", active: [llm], tone: bad, notes: {llm: "rate limited by provider"}, caption: "The model provider's limit is hit and requests start failing."}
+      - {at: 3, when: gw, from: cache, to: llm, packet: "only new questions", tone: good, notes: {llm: "8 req/s · healthy"}, caption: "Only new questions reach the model. Fast, cheap and stable."}
+      - {at: 3, when: "!gw", active: [users], tone: bad, notes: {users: "errors for everyone"}, caption: "Real users get errors because of one script. A demo has no protection; production does."}
+  code:
+    file: request_path.py
+    source: |
+      import time
+
+      cache, hits = {}, {}
+
+      def rate_ok(user, limit=5, window=60, now=None):
+          now = now or time.time()
+          recent = [t for t in hits.get(user, []) if now - t < window]
+          hits[user] = recent + [now]
+          return len(recent) < limit
+
+      def model(question):
+          return f"answer to: {question}"
+
+      def handle(user, question, now=None):
+          if not question.strip():
+              return 422, "question can't be empty"
+          if not rate_ok(user, now=now):
+              return 429, "too many requests, slow down"
+          if question in cache:
+              return 200, cache[question] + " (cached)"
+          cache[question] = model(question)
+          return 200, cache[question]
+
+      print(handle("asha", "leave days?", now=100))
+      print(handle("asha", "leave days?", now=101))
+      for t in range(5):
+          handle("bot", f"q{t}", now=200 + t)
+      print(handle("bot", "one more", now=205))
+      print(handle("asha", "   ", now=300))
+    notes:
+      3: ["The cache and each user's recent request times.", "In-memory stores (Redis in production)."]
+      5: ["Rate limit: at most 5 requests per user per minute.", "Sliding-window rate limiter."]
+      14: ["Every request passes the same checks in order.", "Request pipeline."]
+      15: ["1. Validate the input.", "422 on invalid input."]
+      17: ["2. Check the rate limit.", "429 Too Many Requests."]
+      19: ["3. Answer repeats from the cache.", "Cache hit."]
+      21: ["4. Only then call the model, and cache the answer.", "Cache miss → model call."]
+      25: ["The same question again: served from the cache.", "Second request is cached."]
+      28: ["The 6th request in a minute is refused.", "Rate limit triggered."]
+  exercise:
+    prompt: 'Write handle(question, cache, model). Return (422, "empty") if the question is blank, (200, cache[question]) if it is cached, otherwise call model(question), store the answer in cache and return (200, answer).'
+    starter: |
+      def handle(question, cache, model):
+          return 200, model(question)
+    tests: |
+      calls = []
+      model = lambda q: calls.append(q) or f"answer: {q}"
+      cache = {}
+      assert handle("  ", cache, model) == (422, "empty"), "Blank questions are rejected."
+      assert handle("leave?", cache, model) == (200, "answer: leave?"), "New questions call the model."
+      assert handle("leave?", cache, model) == (200, "answer: leave?"), "Repeats come from the cache."
+      assert calls == ["leave?"], "The model is called only once."
+    solution: |
+      def handle(question, cache, model):
+          if not question.strip():
+              return 422, "empty"
+          if question in cache:
+              return 200, cache[question]
+          cache[question] = model(question)
+          return 200, cache[question]
+
+- topic: fastapi
+  try_scene:
+    engine: flow
+    title: What does request validation stop?
+    track: [Client, Validate, Endpoint, Response]
+    actors:
+      - {id: client, label: Client, icon: globe, x: 10, y: 50}
+      - {id: model, label: Request model, icon: check, x: 38, y: 50}
+      - {id: ep, label: /ask endpoint, icon: code, x: 64, y: 50}
+      - {id: out, label: Response, icon: chat, x: 90, y: 50}
+    switches:
+      - {id: validate, label: Typed request model, label_on: "ON · question: str, 1–500 chars", label_off: "OFF · accept any JSON", track: 1, actor: model}
+    steps:
+      - {at: 0, from: client, to: model, packet: "{\"question\": 42000}", tone: bad, caption: "A client sends a number where the question text should be."}
+      - {at: 1, when: validate, active: [model], tone: good, notes: {model: "question must be a string"}, caption: "The request model checks the body before your code runs."}
+      - {at: 1, when: "!validate", from: model, to: ep, packet: "42000", tone: bad, caption: "Without validation, the bad value reaches your endpoint."}
+      - {at: 2, when: validate, from: model, to: out, packet: "422 · question: must be text", tone: good, caption: "The client gets a clear 422 error saying what's wrong. Your code never ran."}
+      - {at: 2, when: "!validate", active: [ep], tone: bad, notes: {ep: "AttributeError: int has no .strip()"}, caption: "Your code crashes on .strip()."}
+      - {at: 3, when: validate, active: [out], tone: good, caption: "Good requests get through; bad ones get helpful errors."}
+      - {at: 3, when: "!validate", from: ep, to: out, packet: "500 Internal Server Error", tone: bad, caption: "The client gets an unhelpful 500. Describe the request with a model and let the framework check it."}
+  exercise:
+    prompt: 'Write validate_ask(body). body is a dict. Return a list of error strings: "question is required" if it is missing, "question must be text" if it is not a str, "question is empty" if it is blank, "question too long" if over 500 characters. Return [] when valid.'
+    starter: |
+      def validate_ask(body):
+          return []
+    tests: |
+      assert validate_ask({"question": "How many leave days?"}) == [], "A good body has no errors."
+      assert validate_ask({}) == ["question is required"], "Missing field."
+      assert validate_ask({"question": 42}) == ["question must be text"], "Wrong type."
+      assert validate_ask({"question": "   "}) == ["question is empty"], "Blank text."
+      assert validate_ask({"question": "x" * 501}) == ["question too long"], "Too long."
+    solution: |
+      def validate_ask(body):
+          if "question" not in body:
+              return ["question is required"]
+          q = body["question"]
+          if not isinstance(q, str):
+              return ["question must be text"]
+          if not q.strip():
+              return ["question is empty"]
+          if len(q) > 500:
+              return ["question too long"]
+          return []
+
+- topic: model-serving
+  try_scene:
+    engine: flow
+    title: Why batch requests on your own GPU?
+    track: [Requests, Batcher, GPU, Throughput]
+    actors:
+      - {id: req, label: Requests, icon: users, x: 10, y: 50}
+      - {id: batch, label: Batcher, icon: box, x: 38, y: 50}
+      - {id: gpu, label: GPU server, icon: cpu, x: 64, y: 50}
+      - {id: out, label: Throughput, icon: gauge, x: 90, y: 50}
+    switches:
+      - {id: batch, label: Batching, label_on: "ON · group 16 requests per pass", label_off: "OFF · one request at a time", track: 1, actor: batch}
+    steps:
+      - {at: 0, active: [req], notes: {req: "40 requests / second"}, caption: "You self-host an open model. 40 requests arrive every second."}
+      - {at: 1, when: batch, from: req, to: batch, packet: "wait ≤ 20 ms, group 16", tone: good, caption: "The batcher waits a few milliseconds and groups requests together."}
+      - {at: 1, when: "!batch", from: req, to: gpu, packet: "one by one", tone: bad, caption: "Without batching, the GPU handles one request at a time."}
+      - {at: 2, when: batch, from: batch, to: gpu, packet: "16 per pass", tone: good, notes: {gpu: "busy 85%"}, caption: "One pass of the GPU serves 16 requests, almost as fast as serving one."}
+      - {at: 2, when: "!batch", active: [gpu], tone: bad, notes: {gpu: "busy 15% · queue growing"}, caption: "The GPU is mostly idle between requests, and the queue grows."}
+      - {at: 3, when: batch, from: gpu, to: out, packet: "45 req/s on 1 GPU", tone: good, caption: "One GPU keeps up. Batching is the biggest lever for self-hosted serving."}
+      - {at: 3, when: "!batch", from: gpu, to: out, packet: "8 req/s · need 5 GPUs", tone: bad, caption: "You'd need five GPUs for the same traffic."}
+  code:
+    file: serving.py
+    source: |
+      import math
+
+      def hosted_cost(requests, tokens_each, price_per_million):
+          return requests * tokens_each / 1e6 * price_per_million
+
+      def self_hosted_cost(requests, per_gpu_per_sec, gpu_hour_price, seconds=30 * 24 * 3600):
+          rate = requests / seconds                        # average requests per second
+          gpus = max(1, math.ceil(rate / per_gpu_per_sec))
+          return gpus * gpu_hour_price * 24 * 30, gpus
+
+      monthly = 3_000_000
+      print("hosted:", round(hosted_cost(monthly, 1500, 100)))
+      print("self-hosted, no batching:", self_hosted_cost(monthly, 0.5, 90))
+      print("self-hosted, batching:", self_hosted_cost(monthly, 4, 90))
+    notes:
+      3: ["Hosted API: pay per token, no servers to run.", "Usage-based pricing."]
+      6: ["Self-hosted: pay for GPUs every hour, busy or not.", "Capacity-based pricing."]
+      8: ["How many GPUs does the traffic need?", "Capacity planning from throughput."]
+      11: ["3 million requests a month.", "Monthly volume."]
+      13: ["Without batching, each GPU serves few requests.", "Low throughput per GPU."]
+      14: ["Batching raises throughput, so fewer GPUs.", "Batching improves cost per request."]
+  exercise:
+    prompt: 'Write gpus_needed(req_per_sec, per_gpu_per_sec). Return the number of GPUs needed to keep up (round up), and always at least 1.'
+    starter: |
+      def gpus_needed(req_per_sec, per_gpu_per_sec):
+          return req_per_sec // per_gpu_per_sec
+    tests: |
+      assert gpus_needed(40, 8) == 5, "40 / 8 = 5 GPUs."
+      assert gpus_needed(41, 8) == 6, "Round up: 41 / 8 needs 6."
+      assert gpus_needed(1, 45) == 1, "Always at least one GPU."
+    solution: |
+      import math
+
+      def gpus_needed(req_per_sec, per_gpu_per_sec):
+          return max(1, math.ceil(req_per_sec / per_gpu_per_sec))
+
+- topic: docker
+  try_scene:
+    engine: flow
+    title: Why ship an image instead of your laptop's setup?
+    track: [Code, Dockerfile, Image, Server]
+    actors:
+      - {id: code, label: Your code, icon: code, x: 10, y: 50}
+      - {id: df, label: Dockerfile, icon: doc, x: 38, y: 50}
+      - {id: img, label: Image, icon: box, x: 64, y: 50}
+      - {id: srv, label: Server, icon: server, x: 90, y: 50}
+    switches:
+      - {id: docker, label: Containerise, label_on: "ON · Python 3.12 + pinned packages inside", label_off: "OFF · copy files, pip install on the server", track: 1, actor: df}
+    steps:
+      - {at: 0, active: [code], notes: {code: "works on my laptop"}, caption: "Your app works on your laptop: Python 3.12, numpy 1.26."}
+      - {at: 1, when: docker, from: code, to: df, packet: "FROM python:3.12-slim", tone: good, caption: "The Dockerfile lists the exact Python version and pinned packages."}
+      - {at: 1, when: "!docker", from: code, to: srv, packet: "copy files", tone: bad, caption: "You copy the files to the server and install packages there."}
+      - {at: 2, when: docker, from: df, to: img, packet: "docker build", tone: good, notes: {img: "app:1.4 · 180 MB"}, caption: "Build once into an image: code, Python and libraries together."}
+      - {at: 2, when: "!docker", active: [srv], tone: bad, notes: {srv: "Python 3.9 · numpy 2.0"}, caption: "The server has an older Python and pip installs a newer numpy."}
+      - {at: 3, when: docker, from: img, to: srv, packet: "docker run app:1.4", tone: good, caption: "The same image runs the same way everywhere."}
+      - {at: 3, when: "!docker", active: [srv], tone: bad, notes: {srv: "ImportError at startup"}, caption: "It crashes at startup. Containers end 'works on my machine'."}
+  code:
+    file: check_dockerfile.py
+    source: |
+      dockerfile = """FROM python:latest
+      COPY . .
+      RUN pip install -r requirements.txt
+      ENV OPENAI_API_KEY=sk-live-123
+      CMD python app.py"""
+
+      def review(text):
+          lines = [l.strip() for l in text.splitlines() if l.strip()]
+          problems = []
+          for l in lines:
+              if l.startswith("FROM") and (":latest" in l or ":" not in l):
+                  problems.append("pin the base image version (e.g. python:3.12-slim)")
+              if l.startswith("ENV") and any(k in l.upper() for k in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
+                  problems.append("never bake secrets into the image; pass them at run time")
+          if not any(l.startswith("USER") for l in lines):
+              problems.append("add a non-root USER")
+          copy_all = next((i for i, l in enumerate(lines) if l == "COPY . ."), None)
+          install = next((i for i, l in enumerate(lines) if "pip install" in l), None)
+          if copy_all is not None and install is not None and copy_all < install:
+              problems.append("copy requirements.txt and install first, so the layer is cached")
+          return problems
+
+      for p in review(dockerfile):
+          print("-", p)
+    notes:
+      1: ["A Dockerfile with four common mistakes.", "Anti-pattern example."]
+      11: ["':latest' changes over time, so builds aren't repeatable.", "Pin base images."]
+      13: ["Anything in ENV is inside the image for anyone to read.", "Secrets via runtime env or a secrets manager."]
+      15: ["Containers shouldn't run as root.", "Least privilege."]
+      17: ["Copying all code before installing breaks the build cache.", "Layer caching order."]
+  exercise:
+    prompt: 'Write pinned(from_line). Return True if a Dockerfile FROM line names an image with a specific tag, like "FROM python:3.12-slim", and False for no tag or the tag "latest".'
+    starter: |
+      def pinned(from_line):
+          return from_line.startswith("FROM")
+    tests: |
+      assert pinned("FROM python:3.12-slim") is True, "A version tag is pinned."
+      assert pinned("FROM python:latest") is False, "latest is not pinned."
+      assert pinned("FROM python") is False, "No tag is not pinned."
+    solution: |
+      def pinned(from_line):
+          image = from_line.split()[1]
+          if ":" not in image:
+              return False
+          return image.split(":")[1] != "latest"
+
+- topic: cloud-deployment
+  try_scene:
+    engine: flow
+    title: What does a health check protect?
+    track: [New version, Health check, Traffic, Users]
+    actors:
+      - {id: new, label: Version 1.5, icon: box, x: 10, y: 50}
+      - {id: health, label: Health check, icon: check, x: 38, y: 50}
+      - {id: lb, label: Load balancer, icon: layers, x: 64, y: 50}
+      - {id: users, label: Users, icon: users, x: 90, y: 50}
+    switches:
+      - {id: health, label: Health check + rollback, label_on: "ON · /health must pass before traffic", label_off: "OFF · switch traffic immediately", track: 1, actor: health}
+    steps:
+      - {at: 0, active: [new], notes: {new: "missing env var"}, caption: "You deploy version 1.5. Someone forgot to set an environment variable."}
+      - {at: 1, when: health, from: new, to: health, packet: "GET /health", tone: good, notes: {health: "503 · fails"}, caption: "Before getting traffic, the new version must pass its health check. It fails."}
+      - {at: 1, when: "!health", from: new, to: lb, packet: "switch now", tone: bad, caption: "No health check: traffic switches to 1.5 straight away."}
+      - {at: 2, when: health, from: health, to: lb, packet: "keep 1.4 · roll back", tone: good, notes: {lb: "still on 1.4"}, caption: "The platform keeps sending traffic to 1.4 and stops the bad release."}
+      - {at: 2, when: "!health", active: [lb], tone: bad, notes: {lb: "100% to 1.5"}, caption: "All traffic goes to the broken version."}
+      - {at: 3, when: health, from: lb, to: users, packet: "no downtime", tone: good, caption: "Users never notice. You fix the variable and deploy again."}
+      - {at: 3, when: "!health", from: lb, to: users, packet: "errors for 20 min", tone: bad, caption: "Twenty minutes of errors until someone rolls back by hand."}
+  code:
+    file: deploy.py
+    source: |
+      def health(env):
+          missing = [k for k in ("DATABASE_URL", "MODEL_API_KEY") if not env.get(k)]
+          return (503, f"missing {missing}") if missing else (200, "ok")
+
+      def deploy(current, new_version, env):
+          status, detail = health(env)
+          if status != 200:
+              print(f"{new_version} failed health check ({detail}); keeping {current}")
+              return current
+          print(f"{new_version} healthy; switching traffic from {current}")
+          return new_version
+
+      live = "1.4"
+      live = deploy(live, "1.5", {"DATABASE_URL": "postgres://db"})
+      live = deploy(live, "1.5", {"DATABASE_URL": "postgres://db", "MODEL_API_KEY": "set-at-runtime"})
+      print("live version:", live)
+    notes:
+      1: ["The app reports whether it has everything it needs.", "Readiness probe."]
+      5: ["Deploy only if the new version is healthy.", "Health-gated rollout."]
+      8: ["Unhealthy: keep the old version running.", "Automatic rollback."]
+      14: ["The first try is missing a variable and is refused.", "Failed deploy, no downtime."]
+      15: ["With the variable set, the new version goes live.", "Successful deploy."]
+  exercise:
+    prompt: 'Write deploy(current, new, healthy). healthy is a function returning True or False for a version. Return new if healthy(new) is True, otherwise return current.'
+    starter: |
+      def deploy(current, new, healthy):
+          return new
+    tests: |
+      assert deploy("1.4", "1.5", lambda v: True) == "1.5", "Healthy versions go live."
+      assert deploy("1.4", "1.5", lambda v: False) == "1.4", "Unhealthy versions are rolled back."
+      assert deploy("1.4", "1.5", lambda v: v != "1.5") == "1.4", "Check the new version itself."
+    solution: |
+      def deploy(current, new, healthy):
+          return new if healthy(new) else current
+
+- topic: llm-observability
+  try_scene:
+    engine: flow
+    title: What should every model call record?
+    track: [Call, Log, Dashboard, Fix]
+    actors:
+      - {id: call, label: Model call, icon: brain, x: 10, y: 50}
+      - {id: log, label: Call log, icon: list, x: 38, y: 50}
+      - {id: dash, label: Dashboard, icon: gauge, x: 64, y: 50}
+      - {id: fix, label: Fix, icon: wrench, x: 90, y: 50}
+    switches:
+      - {id: log, label: Structured logs, label_on: "ON · prompt version, tokens, latency, cost", label_off: "OFF · print('done')", track: 1, actor: log}
+    steps:
+      - {at: 0, active: [call], notes: {call: "bill doubled this week"}, caption: "Your model bill doubled this week. Nobody knows why."}
+      - {at: 1, when: log, from: call, to: log, packet: "prompt v7 · 5,200 tokens · 2.1 s", tone: good, caption: "Every call records the prompt version, model, tokens, latency and cost."}
+      - {at: 1, when: "!log", active: [call], tone: bad, notes: {call: "'done'"}, caption: "The logs only say 'done'."}
+      - {at: 2, when: log, from: log, to: dash, packet: "group by prompt version", tone: good, notes: {dash: "v7: 2.3× tokens"}, caption: "Grouped by prompt version, the cause is obvious: v7 sends 2.3× the tokens."}
+      - {at: 2, when: "!log", active: [dash], tone: bad, notes: {dash: "no data"}, caption: "There's nothing to group or chart."}
+      - {at: 3, when: log, from: dash, to: fix, packet: "trim v7's context", tone: good, caption: "Trim v7's context and the bill drops back. You found it in minutes."}
+      - {at: 3, when: "!log", active: [fix], tone: bad, notes: {fix: "guessing"}, caption: "You guess, for days. Log every call with what you'll need later."}
+  code:
+    file: observe.py
+    source: |
+      import json
+      import time
+
+      PRICE = {"small": (15, 60), "large": (250, 1000)}   # ₹ per million input/output tokens
+      logs = []
+
+      def log_call(prompt_version, model, tokens_in, tokens_out, started):
+          p_in, p_out = PRICE[model]
+          entry = {
+              "prompt": prompt_version,
+              "model": model,
+              "tokens_in": tokens_in,
+              "tokens_out": tokens_out,
+              "ms": round((time.perf_counter() - started) * 1000),
+              "cost_inr": round(tokens_in / 1e6 * p_in + tokens_out / 1e6 * p_out, 4),
+          }
+          logs.append(entry)
+          return json.dumps(entry)
+
+      t = time.perf_counter()
+      print(log_call("v6", "large", 2200, 300, t))
+      print(log_call("v7", "large", 5200, 300, t))
+
+      by_version = {}
+      for e in logs:
+          by_version[e["prompt"]] = by_version.get(e["prompt"], 0) + e["cost_inr"]
+      print(by_version)
+    notes:
+      4: ["Prices per model, so every call can be costed.", "Cost model."]
+      7: ["One structured log entry per model call.", "Structured logging."]
+      10: ["Which prompt version made this call?", "Prompt version tagging."]
+      12: ["Tokens in and out: they drive cost and time.", "Token accounting."]
+      14: ["How long it took.", "Latency."]
+      15: ["What it cost, in rupees.", "Per-call cost."]
+      24: ["Group the costs by prompt version.", "Aggregate by dimension."]
+  exercise:
+    prompt: 'Write cost_by(logs, key). logs is a list of dicts with a "cost" field. Return a dict that adds up cost for each value of key, with each total rounded to 2 decimals.'
+    starter: |
+      def cost_by(logs, key):
+          return {}
+    tests: |
+      logs = [{"prompt": "v6", "cost": 0.85}, {"prompt": "v7", "cost": 1.6}, {"prompt": "v7", "cost": 1.6}]
+      assert cost_by(logs, "prompt") == {"v6": 0.85, "v7": 3.2}, "Add up costs per prompt version."
+      assert cost_by([], "prompt") == {}, "No logs, no totals."
+    solution: |
+      def cost_by(logs, key):
+          out = {}
+          for e in logs:
+              out[e[key]] = round(out.get(e[key], 0) + e["cost"], 2)
+          return out
+
+- topic: prod-tracing
+  try_scene:
+    engine: flow
+    title: Average or 95th percentile?
+    track: [Traces, Metric, Verdict]
+    actors:
+      - {id: traces, label: 10,000 traces, icon: list, x: 12, y: 50}
+      - {id: metric, label: Latency metric, icon: gauge, x: 48, y: 50}
+      - {id: out, label: Verdict, icon: chat, x: 86, y: 50}
+    switches:
+      - {id: p95, label: Use p95, label_on: "ON · the slowest 5% matter", label_off: "OFF · the average only", track: 1, actor: metric}
+    steps:
+      - {at: 0, active: [traces], notes: {traces: "most 0.8 s · some 9 s"}, caption: "Most requests take under a second, but requests with a long document take 9 seconds."}
+      - {at: 1, when: p95, from: traces, to: metric, packet: "p95 = 7.4 s", tone: good, notes: {metric: "1 in 20 waits 7 s+"}, caption: "The 95th percentile shows that 1 in 20 users waits more than 7 seconds."}
+      - {at: 1, when: "!p95", from: traces, to: metric, packet: "average = 1.2 s", tone: bad, notes: {metric: "looks fine"}, caption: "The average is 1.2 seconds. It looks fine."}
+      - {at: 2, when: p95, from: metric, to: out, packet: "fix long-document requests", tone: good, caption: "You look at the slow traces, find the long documents, and fix them."}
+      - {at: 2, when: "!p95", from: metric, to: out, packet: "all good", tone: bad, caption: "The average hides the users who are suffering. Watch p95 and p99, not just the mean."}
+  code:
+    file: percentiles.py
+    source: |
+      import random
+
+      random.seed(7)
+      # 95 normal requests and 5 slow ones with long documents.
+      latencies = [round(random.uniform(0.5, 1.1), 2) for _ in range(95)] + [8.5, 9.1, 7.4, 8.8, 9.6]
+
+      def percentile(values, p):
+          ordered = sorted(values)
+          index = min(len(ordered) - 1, int(round(p / 100 * (len(ordered) - 1))))
+          return ordered[index]
+
+      average = sum(latencies) / len(latencies)
+      print("average:", round(average, 2), "s")
+      print("p50:", percentile(latencies, 50), "s")
+      print("p95:", percentile(latencies, 95), "s")
+      print("p99:", percentile(latencies, 99), "s")
+    notes:
+      5: ["Most requests are fast; a few are very slow.", "Long-tailed latency distribution."]
+      7: ["The p-th percentile: the value p% of requests are faster than.", "Nearest-rank percentile."]
+      12: ["The average blends the slow ones into the fast ones.", "Mean hides tails."]
+      14: ["p50: the typical request.", "Median."]
+      15: ["p95: what the slowest 1 in 20 users sees.", "Tail latency."]
+  exercise:
+    prompt: 'Write percentile(values, p). Sort the values and return the item at index round(p / 100 * (n - 1)), where n is the number of values.'
+    starter: |
+      def percentile(values, p):
+          return sum(values) / len(values)
+    tests: |
+      v = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 9.0]
+      assert percentile(v, 50) == 0.9, "The middle value."
+      assert percentile(v, 100) == 9.0, "p100 is the slowest."
+      assert percentile(v, 0) == 0.5, "p0 is the fastest."
+    solution: |
+      def percentile(values, p):
+          ordered = sorted(values)
+          return ordered[round(p / 100 * (len(ordered) - 1))]
+
+- topic: ragas-deepeval
+  code:
+    file: eval_gate.py
+    source: |
+      # Evaluation tests that run in CI, like unit tests.
+      cases = [
+          {"q": "casual leave days?", "answer": "12 days [1]", "faithfulness": 0.95, "relevancy": 0.9},
+          {"q": "carry forward?", "answer": "No [2]", "faithfulness": 0.9, "relevancy": 0.88},
+          {"q": "wfh days?", "answer": "5 days a week", "faithfulness": 0.4, "relevancy": 0.7},
+      ]
+      THRESHOLDS = {"faithfulness": 0.8, "relevancy": 0.75}
+
+      def gate(cases, thresholds):
+          failures = []
+          for c in cases:
+              for metric, minimum in thresholds.items():
+                  if c[metric] < minimum:
+                      failures.append(f"{c['q']!r}: {metric} {c[metric]} < {minimum}")
+          return failures
+
+      failures = gate(cases, THRESHOLDS)
+      for f in failures:
+          print("FAIL", f)
+      print("release blocked" if failures else "release allowed")
+    notes:
+      2: ["Each case: a question, the app's answer and its metric scores.", "Scored evaluation cases (from RAGAS or DeepEval)."]
+      7: ["The minimum score each metric must reach.", "Quality thresholds."]
+      9: ["Check every case against every threshold.", "Evaluation gate."]
+      13: ["Record exactly which case and metric failed.", "Actionable failure messages."]
+      20: ["Any failure blocks the release, like a failing unit test.", "CI gate."]
+  exercise:
+    prompt: 'Write gate(cases, thresholds). Return "allowed" if every case meets every threshold (score >= minimum), otherwise return the number of failing (case, metric) pairs as an int.'
+    starter: |
+      def gate(cases, thresholds):
+          return "allowed"
+    tests: |
+      th = {"faithfulness": 0.8, "relevancy": 0.75}
+      good = [{"faithfulness": 0.9, "relevancy": 0.8}]
+      bad = [{"faithfulness": 0.4, "relevancy": 0.7}, {"faithfulness": 0.95, "relevancy": 0.9}]
+      assert gate(good, th) == "allowed", "Everything passes."
+      assert gate(bad, th) == 2, "One case fails both metrics."
+    solution: |
+      def gate(cases, thresholds):
+          fails = sum(1 for c in cases for m, minimum in thresholds.items() if c[m] < minimum)
+          return "allowed" if fails == 0 else fails
