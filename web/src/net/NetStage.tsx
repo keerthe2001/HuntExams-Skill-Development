@@ -104,11 +104,14 @@ export function NetStage({ scene, index, steps, sw, reveal }: EngineProps) {
   return (
     <div className="ns">
       <NetCanvas net={view.net} anim={view.last.hops.length ? { hops: view.last.hops, key: index * 1000 + (offs.length % 997) } : null} visible={view.visible} notes={view.notes} marks={view.marks} speed={360} />
-      {view.last.result && (
-        <p key={index} className={`ns-result ${view.last.result.ok ? "good" : "bad"}`} role="status">
-          {view.last.result.ok ? "✓ " : "✗ "}{view.last.result.text}
-        </p>
-      )}
+      {/* The result line has its own strip under the drawing, so it never covers a device. */}
+      <div className="ns-strip" role="status">
+        {view.last.result ? (
+          <p key={index} className={`ns-result ${view.last.result.ok ? "good" : "bad"}`}>
+            {view.last.result.ok ? "✓ " : "✗ "}{view.last.result.text}
+          </p>
+        ) : <p className="ns-result idle" aria-hidden="true">·</p>}
+      </div>
     </div>
   );
 }

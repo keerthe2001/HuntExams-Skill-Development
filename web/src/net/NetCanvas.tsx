@@ -56,6 +56,20 @@ const addr = (d: Device) => {
 export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks, onMove, highlight, showPorts, onAnimDone, speed = 420 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 600, h: 400 });
+  // Real rendered footprints of the devices (box plus labels), measured after each render.
+  const devEls = useRef(new Map<string, HTMLElement>());
+  const [meas, setMeas] = useState<Record<string, { w: number; h: number }>>({});
+  useLayoutEffect(() => {
+    let changed = false;
+    const next: Record<string, { w: number; h: number }> = {};
+    devEls.current.forEach((el, id) => {
+      const m = { w: el.offsetWidth, h: el.offsetHeight };
+      next[id] = m;
+      const old = meas[id];
+      if (!old || Math.abs(old.w - m.w) > 1 || Math.abs(old.h - m.h) > 1) changed = true;
+    });
+    if (changed) setMeas(next);
+  });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -86,26 +100,79 @@ export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks
   const labelH = (withIp: boolean) => fs * 1.2 + (withIp ? Math.max(12, fs * 0.82) * 1.25 : 0) + 6;
   // Keep every label inside: map positions into a padded inner area.
   const widest = Math.max(box + 8, ...shown.map((d) => labelW(d, true)));
-  const padX = Math.min(size.w * 0.3, widest / 2 + 4);
+  // In scenes the nudging below keeps labels inside, so the drawing can use more of the canvas.
+  const padX = onMove ? Math.min(size.w * 0.3, widest / 2 + 4) : Math.min(size.w * 0.2, box / 2 + 36);
   const padTop = box / 2 + 26; // room for a packet label above a box
-  const padBottom = box / 2 + labelH(true) + 22;
-  const pos = (d: Device) => {
-    const p = pct(d);
-    return {
-      x: padX + (p.x / 100) * Math.max(0, size.w - 2 * padX),
-      y: padTop + (p.y / 100) * Math.max(0, size.h - padTop - padBottom),
-    };
+  const padBottom = box / 2 + labelH(onMove ? true : false) + 12;
+  const innerW = Math.max(0, size.w - 2 * padX), innerH = Math.max(0, size.h - padTop - padBottom);
+  // Scenes stretch their drawing to fill the canvas (the playground keeps exact positions for dragging).
+  const span = (vals: number[]) => {
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    return hi - lo < 8 ? { lo: (lo + hi) / 2 - 50, k: 1 } : { lo, k: 100 / (hi - lo) };
+  };
+  const all = net.devices.map(pct);
+  const sx = onMove || !all.length ? { lo: 0, k: 1 } : span(all.map((q) => q.x));
+  const sy = onMove || !all.length ? { lo: 0, k: 1 } : span(all.map((q) => q.y));
+  const place = (d: Device) => {
+    const q = pct(d);
+    return { x: padX + ((q.x - sx.lo) * sx.k / 100) * innerW, y: padTop + ((q.y - sy.lo) * sy.k / 100) * innerH };
   };
   // If labels would still collide, show only names (addresses stay on the selected device).
   let compact = false;
   for (let i = 0; i < shown.length && !compact; i++) {
     for (let j = i + 1; j < shown.length; j++) {
       const a = shown[i]!, b = shown[j]!;
-      const pa = pos(a), pb = pos(b);
+      const pa = place(a), pb = place(b);
       const dx = Math.abs(pa.x - pb.x), dy = Math.abs(pa.y - pb.y);
       if (dx < (labelW(a, true) + labelW(b, true)) / 2 && dy < box + labelH(true)) { compact = true; break; }
     }
   }
+  // Each device's footprint: box, name, address and any note under it.
+  const noteFs = Math.max(12, fs * 0.82);
+  const foot = (d: Device) => {
+    const ip = !!addr(d) && (!compact || selected === d.id);
+    const note = notes?.[d.id];
+    const noteMax = noteFs * 0.6 * 26 + 16;
+    const noteW = note ? Math.min(noteMax, note.length * noteFs * 0.6 + 16) : 0;
+    const noteH = note ? Math.ceil((note.length * noteFs * 0.6 + 16) / noteMax) * noteFs * 1.3 + 10 : 0;
+    const m = meas[d.id];
+    return m ? { w: m.w + 4, h: m.h + 2 } : { w: Math.max(labelW(d, ip), noteW), h: box + labelH(ip) - 6 + noteH };
+  };
+  // Nudge apart any footprints that still overlap, staying inside the canvas.
+  const at = new Map<string, { x: number; y: number }>();
+  for (const d of shown) at.set(d.id, place(d));
+  if (!onMove && size.w > 0) {
+    const fp = new Map(shown.map((d) => [d.id, foot(d)]));
+    for (let it = 0; it < 40; it++) {
+      let moved = false;
+      for (let i = 0; i < shown.length; i++) {
+        for (let j = i + 1; j < shown.length; j++) {
+          const A = shown[i]!, B = shown[j]!;
+          const pa = at.get(A.id)!, pb = at.get(B.id)!, fa = fp.get(A.id)!, fb = fp.get(B.id)!;
+          const ox = (fa.w + fb.w) / 2 + 6 - Math.abs(pa.x - pb.x);
+          // Vertical extent: from the box top to the bottom of the label stack.
+          const [top, bot, ft] = pa.y <= pb.y ? [pa, pb, fa] : [pb, pa, fb];
+          const oy = ft.h - box / 2 + box / 2 + 6 - (bot.y - top.y);
+          if (ox <= 0 || oy <= 0) continue;
+          moved = true;
+          // Push along the line between the two, so rows stay rows and columns stay columns.
+          if (Math.abs(pa.x - pb.x) * 1.4 >= Math.abs(pa.y - pb.y) ? ox < oy * 3 : ox * 3 < oy) {
+            const s = pa.x <= pb.x ? 1 : -1;
+            pa.x -= (s * ox) / 2; pb.x += (s * ox) / 2;
+          } else {
+            top.y -= oy / 2; bot.y += oy / 2;
+          }
+        }
+      }
+      for (const d of shown) {
+        const p = at.get(d.id)!, f = fp.get(d.id)!;
+        p.x = Math.min(size.w - f.w / 2 - 8, Math.max(f.w / 2 + 8, p.x));
+        p.y = Math.min(size.h - (f.h - box / 2) - 10, Math.max(box / 2 + 4, p.y));
+      }
+      if (!moved) break;
+    }
+  }
+  const pos = (d: Device) => at.get(d.id) ?? place(d);
 
   // ---------------------------------------------------------------- packet animation
   const [pkt, setPkt] = useState<{ x: number; y: number; kind: Hop["kind"]; label: string; ms: number } | null>(null);
@@ -159,8 +226,8 @@ export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks
   const onDrag = (e: RPointerEvent) => {
     if (!drag.current || !onMove || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
-    const px = Math.min(100, Math.max(0, ((e.clientX - r.left - padX) / Math.max(1, r.width - 2 * padX)) * 100));
-    const py = Math.min(100, Math.max(0, ((e.clientY - r.top - padTop) / Math.max(1, r.height - padTop - padBottom)) * 100));
+    const px = Math.min(100, Math.max(0, ((e.clientX - r.left - padX) / Math.max(1, innerW)) * 100));
+    const py = Math.min(100, Math.max(0, ((e.clientY - r.top - padTop) / Math.max(1, innerH)) * 100));
     const [x, y] = portrait ? [py, px] : [px, py];
     drag.current.moved = true;
     onMove(drag.current.id, Math.round(x * 10) / 10, Math.round(y * 10) / 10);
@@ -182,15 +249,19 @@ export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks
           const up = (a.ports.find((p) => p.name === ap) ?? { up: true }) as { up?: boolean };
           const up2 = (b.ports.find((p) => p.name === bp) ?? { up: true }) as { up?: boolean };
           const down = up.up === false || up2.up === false;
-          const lbl = (from: typeof pa, to: typeof pb, text: string) => {
-            const k = Math.min(0.42, (box * 0.95) / Math.max(1, Math.hypot(to.x - from.x, to.y - from.y)));
-            return <text x={from.x + (to.x - from.x) * k} y={from.y + (to.y - from.y) * k - 6} className="nc-port">{text}</text>;
+          // On short, flat cables the two port names would touch: put the second one under the wire.
+          const len = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+          const flat = Math.abs(pb.y - pa.y) < Math.abs(pb.x - pa.x) * 0.6;
+          const tight = flat && len - box < (ap.length + bp.length) * 7.5 + 24;
+          const lbl = (from: typeof pa, to: typeof pb, text: string, below = false) => {
+            const k = Math.min(0.42, (box * 0.95) / Math.max(1, len));
+            return <text x={from.x + (to.x - from.x) * k} y={from.y + (to.y - from.y) * k + (below ? 18 : -6)} className="nc-port">{text}</text>;
           };
           return (
             <g key={i}>
               <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} className={`nc-wire ${l.fiber ? "fiber" : ""} ${down ? "down" : ""}`} />
               {showPorts && lbl(pa, pb, ap)}
-              {showPorts && lbl(pb, pa, bp)}
+              {showPorts && lbl(pb, pa, bp, tight)}
             </g>
           );
         })}
@@ -202,6 +273,7 @@ export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks
         return (
           <button
             key={d.id}
+            ref={(el) => { if (el) devEls.current.set(d.id, el); else devEls.current.delete(d.id); }}
             type="button"
             className={`nc-dev k-${d.kind} ${selected === d.id ? "sel" : ""} ${highlight === d.id ? "pick" : ""} ${mark ?? ""} ${anyUp ? "" : "off"}`}
             style={{ left: p.x, top: p.y }}
