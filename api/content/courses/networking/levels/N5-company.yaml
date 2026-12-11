@@ -1,0 +1,228 @@
+number: 5
+slug: net-company
+title: A company network
+summary: How the pieces fit together in a real company, and a method for fixing anything.
+hours: 3
+topics:
+  - slug: company-network
+    title: "How a company network fits together"
+    summary: Staff network, servers in a DMZ, a firewall between zones, and an edge router to the internet.
+    minutes: 15
+    body:
+      objectives:
+        - Name the zones of a company network and why they're separate
+        - Follow a request from a staff PC to the internet and back
+        - Fix the firewall rule and route that join the zones
+      intro: >-
+        A company network is the same pieces you already know, arranged in zones. Staff PCs sit
+        on the inside network. Servers that the public can reach sit in a separate zone called the
+        DMZ. A firewall sits between the zones and decides what may cross. At the edge, a router
+        connects to the internet provider and does NAT. Each piece has one clear job.
+      intro_eng: >-
+        A typical small-enterprise design: access switches for user VLANs, a firewall enforcing
+        inter-zone policy (inside, DMZ, outside), and an edge router performing NAT with a default
+        route to the ISP and a return route for internal prefixes. Larger designs add core and
+        distribution layers, redundant links and dynamic routing, but the traffic logic is the same.
+      scenes:
+        - engine: net
+          title: Follow one request through the company
+          track: [Staff, Firewall and DMZ, The edge, Out to the internet, To the web server]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: Staff1, x: 7, y: 30, ip: 10.0.1.11/24, gw: 10.0.1.1, dns: 8.8.8.8}
+              - {id: pc2, kind: laptop, name: Staff2, os: linux, x: 7, y: 78, ip: 10.0.1.12/24, gw: 10.0.1.1, dns: 8.8.8.8}
+              - {id: sw1, kind: switch, name: StaffSwitch, x: 27, y: 55}
+              - {id: fw, kind: firewall, name: Firewall, x: 50, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}, {name: wan, ip: 198.51.100.2/30}], routes: [{net: 0.0.0.0/0, via: 198.51.100.1}], rules: [{action: allow, proto: any, src: 10.0.1.0/24, dst: any}, {action: allow, proto: tcp, src: any, dst: 10.0.2.10, port: 443}], policy: deny}
+              - {id: web, kind: server, name: WebServer, x: 50, y: 90, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [80, 443, 22]}
+              - {id: edge, kind: router, name: EdgeRouter, x: 72, y: 55, ports: [{name: g0/0, ip: 198.51.100.1/30, nat: inside}, {name: g0/1, ip: 203.0.113.10/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.9}, {net: 10.0.0.0/16, via: 198.51.100.2}]}
+              - {id: inet, kind: internet, name: Internet, x: 93, y: 55, ports: [{name: isp, ip: 203.0.113.9/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+            links: ["pc1 sw1", "pc2 sw1", "sw1 fw:lan", "fw:dmz web", "fw:wan edge:g0/0", "edge:g0/1 inet:isp"]
+          steps:
+            - {at: 0, show: [pc1, pc2, sw1], notes: {sw1: "inside: 10.0.1.0/24"}, caption: "Staff PCs on the inside network, 10.0.1.0/24, through one switch."}
+            - {at: 1, show: [fw, web], notes: {fw: "inside · DMZ · outside", web: "DMZ 10.0.2.10"}, caption: "The firewall joins three zones: inside, the DMZ where the public web server lives, and the way out."}
+            - {at: 2, show: [edge, inet], notes: {edge: "NAT + default route"}, caption: "The edge router connects to the provider and turns private addresses into one public one."}
+            - {at: 3, tcp: {from: pc1, to: example.com, port: 443}, caption: "Staff1 opens example.com: DNS lookup, then HTTPS out through the firewall (rule 1), NAT at the edge, and back."}
+            - {at: 4, tcp: {from: pc2, to: 10.0.2.10, port: 443}, caption: "Staff2 opens the company website in the DMZ: allowed by rule 2. SSH to it isn't allowed by any rule."}
+      try_scene:
+        engine: net
+        title: Which piece breaks which journey?
+        track: [The company, To the internet, To the DMZ]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: Staff1, x: 7, y: 30, ip: 10.0.1.11/24, gw: 10.0.1.1, dns: 8.8.8.8}
+            - {id: sw1, kind: switch, name: StaffSwitch, x: 27, y: 55}
+            - {id: fw, kind: firewall, name: Firewall, x: 50, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}, {name: wan, ip: 198.51.100.2/30}], routes: [{net: 0.0.0.0/0, via: 198.51.100.1}], rules: [{action: allow, proto: any, src: 10.0.1.0/24, dst: any}], policy: deny}
+            - {id: web, kind: server, name: WebServer, x: 50, y: 90, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [443]}
+            - {id: edge, kind: router, name: EdgeRouter, x: 72, y: 55, ports: [{name: g0/0, ip: 198.51.100.1/30, nat: inside}, {name: g0/1, ip: 203.0.113.10/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.9}, {net: 10.0.0.0/16, via: 198.51.100.2}]}
+            - {id: inet, kind: internet, name: Internet, x: 93, y: 55, ports: [{name: isp, ip: 203.0.113.9/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 sw1", "sw1 fw:lan", "fw:dmz web", "fw:wan edge:g0/0", "edge:g0/1 inet:isp"]
+        switches:
+          - {id: rule, label: "Firewall rule: staff may go out", label_on: "ON · allow 10.0.1.0/24 to any", label_off: "OFF · deleted", track: 1, if_off: [{dev: fw, rules: []}]}
+          - {id: back, label: "Edge route back to 10.0.0.0/16", label_on: "ON · via the firewall", label_off: "OFF · removed", track: 1, if_off: [{dev: edge, routes: [{net: 0.0.0.0/0, via: 203.0.113.9}]}]}
+        steps:
+          - {at: 0, caption: "Delete the firewall rule or the edge router's route back, then try both journeys."}
+          - {at: 1, tcp: {from: pc1, to: 93.184.216.34, port: 443}, caption: "Going out needs the rule AND the route back: without the route, replies reach the edge and get lost."}
+          - {at: 2, tcp: {from: pc1, to: 10.0.2.10, port: 443}, caption: "Reaching the DMZ only needs the firewall rule. The edge router isn't involved at all."}
+      points:
+        - {title: Zones, text: "Inside for staff, DMZ for public servers, outside for the internet.", eng: "Security zones with policy enforced at the firewall.", step: 1}
+        - {title: The firewall decides, text: "Every crossing between zones is checked against the rules.", eng: "Inter-zone policy; default deny.", step: 4}
+        - {title: The edge connects, text: "NAT and a default route to the provider, plus a route back to the inside.", eng: "Edge router: NAT, default route, return routes.", step: 2}
+        - {title: Bigger is the same, text: "Large companies add more switches, links and routers, but the journey works the same way.", eng: "Core/distribution/access, redundancy, OSPF/BGP."}
+      words:
+        - [Zone, A part of the network with the same level of trust.]
+        - [Edge router, The router that connects the company to the internet provider.]
+        - [Inside network, Where staff devices live.]
+      checks:
+        - id: dmz-what
+          type: mcq
+          prompt: What belongs in the DMZ?
+          options: [Staff laptops, Servers the public must reach, The internet provider]
+          answer: 1
+          explain: The DMZ holds public-facing servers, kept apart from staff devices.
+        - id: route-back
+          type: predict
+          prompt: The firewall allows staff out, but the edge router has no route back to 10.0.0.0/16. Staff browse the web. What happens?
+          options: [It works, Requests go out but replies are lost at the edge, The firewall blocks everything]
+          answer: 1
+          explain: Replies come back to the edge, which doesn't know where 10.0.x.x is.
+        - id: order-journey
+          type: order
+          prompt: Put a staff PC's trip to a website in order.
+          items: [Staff PC, Staff switch, Firewall, Edge router (NAT), Internet]
+          explain: Out through the switch, the firewall's rules, NAT at the edge, then the internet.
+      net_lab:
+        intro: "The new office can't reach the internet. The firewall has no rule for staff going out, and the edge router doesn't know the way back. Fix both."
+        start: fw
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: Staff1, x: 7, y: 30, ip: 10.0.1.11/24, gw: 10.0.1.1, dns: 8.8.8.8}
+            - {id: pc2, kind: laptop, name: Staff2, os: linux, x: 7, y: 78, ip: 10.0.1.12/24, gw: 10.0.1.1, dns: 8.8.8.8}
+            - {id: sw1, kind: switch, name: StaffSwitch, x: 27, y: 55}
+            - {id: fw, kind: firewall, name: Firewall, x: 50, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}, {name: wan, ip: 198.51.100.2/30}], routes: [{net: 0.0.0.0/0, via: 198.51.100.1}], rules: [{action: allow, proto: tcp, src: any, dst: 10.0.2.10, port: 443}], policy: deny}
+            - {id: web, kind: server, name: WebServer, x: 50, y: 90, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [80, 443, 22]}
+            - {id: edge, kind: router, name: EdgeRouter, x: 72, y: 55, ports: [{name: g0/0, ip: 198.51.100.1/30, nat: inside}, {name: g0/1, ip: 203.0.113.10/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.9}]}
+            - {id: inet, kind: internet, name: Internet, x: 93, y: 55, ports: [{name: isp, ip: 203.0.113.9/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 sw1", "pc2 sw1", "sw1 fw:lan", "fw:dmz web", "fw:wan edge:g0/0", "edge:g0/1 inet:isp"]
+        goals:
+          - {text: "Staff1 can open https://example.com", tcp: {from: pc1, to: example.com, port: 443}}
+          - {text: "Staff2 can open the company website (10.0.2.10:443)", tcp: {from: pc2, to: 10.0.2.10, port: 443}}
+          - {text: "SSH to the web server stays blocked", tcp: {from: pc1, to: 10.0.2.10, port: 22, ok: false}}
+        tryCommands:
+          pc1: ["curl https://example.com", "tracert 93.184.216.34"]
+          fw: ["enable", "show firewall", "configure terminal", "firewall allow any 10.0.1.0/24 0.0.0.0/0", "end"]
+          edge: ["enable", "show ip route", "configure terminal", "ip route 10.0.0.0 255.255.0.0 198.51.100.2", "end"]
+        solution:
+          - {dev: fw, cmd: "enable"}
+          - {dev: fw, cmd: "configure terminal"}
+          - {dev: fw, cmd: "firewall allow tcp 10.0.1.0/24 0.0.0.0/0 443"}
+          - {dev: fw, cmd: "firewall allow udp 10.0.1.0/24 0.0.0.0/0 53"}
+          - {dev: edge, cmd: "enable"}
+          - {dev: edge, cmd: "configure terminal"}
+          - {dev: edge, cmd: "ip route 10.0.0.0 255.255.0.0 198.51.100.2"}
+
+  - slug: troubleshooting
+    title: "Troubleshooting step by step"
+    summary: Start at the cable and work up. The first check that fails is where the problem is.
+    minutes: 15
+    body:
+      objectives:
+        - Use a fixed order of checks for any network problem
+        - Tell cable, address, gateway, DNS and service problems apart
+        - Fix three faults in one network
+      intro: >-
+        When "the internet is broken", don't guess. Check in order, from the bottom up: is it
+        plugged in and are the lights on? Does it have an address? Can it ping its gateway? Can it
+        ping something outside by address? Can it look up a name? Does the service answer? The
+        first check that fails tells you where to look, and you never fix the wrong thing.
+      intro_eng: >-
+        Bottom-up troubleshooting follows the layers: physical link, IP configuration, local
+        gateway reachability (L3 first hop), remote reachability by IP (routing/NAT/firewall), DNS
+        resolution, then the application (TCP port, HTTP). Change one thing at a time and re-test.
+      scenes:
+        - engine: net
+          title: The checklist on a healthy network
+          track: [Address, Gateway, Outside, Name, Service]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1, dns: 8.8.8.8}
+              - {id: sw1, kind: switch, name: Switch, x: 33, y: 30}
+              - {id: r1, kind: router, name: Router, x: 60, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+              - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+            links: ["pc1 sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+          steps:
+            - {at: 0, show: [pc1, sw1, r1, inet], notes: {pc1: "ipconfig: 192.168.1.10 · gw .1 · DNS 8.8.8.8"}, caption: "1. Link and address: the light is on and ipconfig shows an address, gateway and DNS."}
+            - {at: 1, ping: {from: pc1, to: 192.168.1.1}, caption: "2. ping the gateway: the local network and the router are fine."}
+            - {at: 2, ping: {from: pc1, to: 93.184.216.34}, caption: "3. ping an outside address: routing and NAT work."}
+            - {at: 3, dns: {from: pc1, name: example.com}, caption: "4. nslookup a name: DNS works."}
+            - {at: 4, tcp: {from: pc1, to: example.com, port: 443}, caption: "5. curl the site: the service answers. Every layer is healthy."}
+      try_scene:
+        engine: net
+        title: Which check fails first?
+        track: [The network, Gateway, Outside, Name]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1, dns: 8.8.8.8}
+            - {id: sw1, kind: switch, name: Switch, x: 33, y: 30}
+            - {id: r1, kind: router, name: Router, x: 60, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+        switches:
+          - {id: uplink, label: "Switch port to the router", label_on: "ON · up", label_off: "OFF · shut down", track: 1, if_off: [{dev: sw1, port: fa0/2, up: false}]}
+          - {id: wan, label: "Router's internet route", label_on: "ON · default route", label_off: "OFF · removed", track: 2, if_off: [{dev: r1, routes: []}]}
+          - {id: dnsset, label: "PC1's DNS server", label_on: "ON · 8.8.8.8", label_off: "OFF · empty", track: 3, if_off: [{dev: pc1, dns: null}]}
+        steps:
+          - {at: 0, caption: "Pick one fault below, then run the checks. Notice which check fails first."}
+          - {at: 1, ping: {from: pc1, to: 192.168.1.1}, caption: "Gateway check. Fails only for the switch port fault."}
+          - {at: 2, ping: {from: pc1, to: 93.184.216.34}, caption: "Outside address check. Fails for the switch port and for the missing route."}
+          - {at: 3, dns: {from: pc1, name: example.com}, caption: "Name check. Fails for all three. That's why you go in order: the first failure is the real clue."}
+      points:
+        - {title: Bottom up, text: "Cable, address, gateway, outside, name, service.", eng: "Layered isolation, L1 → L7.", step: 0}
+        - {title: First failure wins, text: "The first check that fails is the layer to fix.", eng: "Later failures are usually consequences.", step: 3}
+        - {title: One change at a time, text: "Fix one thing, test again, and keep notes.", eng: "Change control; avoid compounding faults."}
+        - {title: Know your tools, text: "ipconfig/ip a, ping, tracert/traceroute, nslookup/dig, telnet/nc, curl.", eng: "Plus show commands on switches and routers."}
+      words:
+        - [Troubleshooting, Finding and fixing what's broken step by step.]
+        - [Bottom-up, Starting with the cable and working up to the application.]
+      checks:
+        - id: order-checks
+          type: order
+          prompt: Put the troubleshooting checks in order.
+          items: [Link light and cable, IP address (ipconfig), Ping the gateway, Ping an outside address, Look up a name (nslookup), Test the service (curl)]
+          explain: Bottom up, so the first failure points straight at the problem.
+        - id: gw-fails
+          type: predict
+          prompt: "ipconfig shows a correct address, but ping to the gateway times out. What's next?"
+          options: [Check DNS, Check the switch port and cable to the router, Reinstall the browser]
+          answer: 1
+          explain: The local path to the gateway is broken, so look at the switch and cables.
+        - id: name-only
+          type: mcq
+          prompt: Ping 93.184.216.34 works but ping example.com doesn't. Which layer is broken?
+          options: [Cabling, Routing, DNS]
+          answer: 2
+          explain: Addresses work, names don't. It's DNS.
+      net_lab:
+        intro: "A user can't open example.com. There are three faults hidden in this network. Work bottom up, find each one and fix it."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.254, dns: 192.168.1.99}
+            - {id: sw1, kind: switch, name: Switch, x: 33, y: 30, ports: [{name: fa0/2, up: false}]}
+            - {id: r1, kind: router, name: Router, x: 60, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 sw1:fa0/1", "sw1:fa0/2 r1:g0/0", "r1:g0/1 inet:isp"]
+        goals:
+          - {text: "PC1 can ping its gateway (192.168.1.1)", ping: {from: pc1, to: 192.168.1.1}}
+          - {text: "PC1 can ping 93.184.216.34", ping: {from: pc1, to: 93.184.216.34}}
+          - {text: "PC1 can look up example.com", dns: {from: pc1, name: example.com}}
+          - {text: "PC1 can open https://example.com", tcp: {from: pc1, to: example.com, port: 443}}
+        tryCommands:
+          pc1: ["ipconfig /all", "ping 192.168.1.1", "ping 93.184.216.34", "nslookup example.com", "curl https://example.com"]
+          sw1: ["enable", "show ip interface brief", "configure terminal", "interface fa0/2", "no shutdown", "end"]
+        solution:
+          - {dev: sw1, cmd: "enable"}
+          - {dev: sw1, cmd: "conf t"}
+          - {dev: sw1, cmd: "int fa0/2"}
+          - {dev: sw1, cmd: "no shut"}
+          - {dev: pc1, cmd: "netsh interface ip set address \"Ethernet\" static 192.168.1.10 255.255.255.0 192.168.1.1"}
+          - {dev: pc1, cmd: "netsh interface ip set dns \"Ethernet\" static 8.8.8.8"}

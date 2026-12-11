@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { Scene, SceneStep } from "@/lib/types";
 
@@ -247,6 +247,13 @@ export function ScenePlayer({ scene, autoplay = true, pace = 3800, onStep, onFin
             <div className="ss-start">
               <button type="button" className="ss-startbtn" onClick={() => { setStarted(true); setI(0); }} aria-label="Start the visual">▶</button>
               <p>It builds up one piece at a time. Tap <b>Next</b> to see the first piece.</p>
+            </div>
+          ) : scene.engine === "net" ? (
+            // Network scenes draw themselves at the stage's full size.
+            <div className="ss-native net">
+              <Suspense fallback={<div className="ss-loading">Loading the network…</div>}>
+                <Engine scene={scene} step={step} index={idx} steps={steps} sw={sw} reduce={reduce} reveal />
+              </Suspense>
             </div>
           ) : scene.engine === "flow" || scene.engine === "code" ? (
             // Flow diagrams and code walk-throughs lay out natively at the stage's size (crisp text,

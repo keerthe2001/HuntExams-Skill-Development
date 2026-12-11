@@ -1,0 +1,416 @@
+number: 4
+slug: net-tools
+title: Firewalls and troubleshooting tools
+summary: Allow only what's needed, then test like an engineer with ping, traceroute, nslookup, telnet and curl.
+hours: 3
+topics:
+  - slug: firewalls
+    title: "Firewalls: allow what you need, block the rest"
+    summary: Rules are checked top to bottom; anything not allowed is blocked.
+    minutes: 14
+    body:
+      objectives:
+        - Read firewall rules and predict what they allow
+        - Explain "default deny" and why replies still get through
+        - Write rules that open only the ports a server needs
+      intro: >-
+        A firewall sits between networks and checks every new connection against a list of
+        rules, top to bottom: "allow HTTPS to the web server", "allow staff to ping". The first
+        rule that matches decides. Anything no rule allows is blocked. The firewall remembers
+        conversations it allowed, so the replies come back without extra rules.
+      intro_eng: >-
+        A stateful firewall evaluates new flows against an ordered rule list (first match) with a
+        default deny policy, and tracks connection state so return traffic is permitted. Rules
+        match on source, destination, protocol and port. Least privilege: open only the specific
+        service ports each zone needs.
+      scenes:
+        - engine: net
+          title: What gets through the firewall?
+          track: [Staff and the DMZ, The rules, HTTPS, SSH]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: Staff1, x: 10, y: 55, ip: 10.0.1.11/24, gw: 10.0.1.1}
+              - {id: sw1, kind: switch, name: StaffSwitch, x: 32, y: 30}
+              - {id: fw, kind: firewall, name: Firewall, x: 55, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}], rules: [{action: allow, proto: tcp, src: 10.0.1.0/24, dst: 10.0.2.10, port: 443}, {action: allow, proto: icmp, src: 10.0.1.0/24, dst: any}], policy: deny}
+              - {id: web, kind: server, name: WebServer, x: 88, y: 55, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [22, 80, 443]}
+            links: ["pc1 sw1", "sw1 fw:lan", "fw:dmz web"]
+          steps:
+            - {at: 0, show: [pc1, sw1, web], caption: "Staff PCs on one side, the web server in the DMZ on the other."}
+            - {at: 1, show: [fw], notes: {fw: "1 allow tcp 443 · 2 allow ping · else deny"}, caption: "Between them, a firewall with two rules: staff may use HTTPS to the server and may ping. Everything else is denied."}
+            - {at: 2, tcp: {from: pc1, to: 10.0.2.10, port: 443}, caption: "HTTPS matches rule 1: allowed. The reply comes back because the firewall remembers this conversation."}
+            - {at: 3, tcp: {from: pc1, to: 10.0.2.10, port: 22}, caption: "SSH (port 22) matches no rule, so the default applies: denied. The connection just times out."}
+      try_scene:
+        engine: net
+        title: Which rule does what?
+        track: [The network, HTTPS, SSH]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: Staff1, x: 10, y: 55, ip: 10.0.1.11/24, gw: 10.0.1.1}
+            - {id: sw1, kind: switch, name: StaffSwitch, x: 32, y: 30}
+            - {id: fw, kind: firewall, name: Firewall, x: 55, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}], rules: [{action: allow, proto: tcp, src: 10.0.1.0/24, dst: 10.0.2.10, port: 443}], policy: deny}
+            - {id: web, kind: server, name: WebServer, x: 88, y: 55, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [22, 80, 443]}
+          links: ["pc1 sw1", "sw1 fw:lan", "fw:dmz web"]
+        switches:
+          - {id: rule, label: "Rule 1: allow HTTPS to the server", label_on: "ON · present", label_off: "OFF · deleted", track: 1, if_off: [{dev: fw, rules: []}]}
+          - {id: deny, label: "Default policy", label_on: "ON · deny everything else", label_off: "OFF · allow everything (no firewall)", track: 2, if_off: [{dev: fw, policy: allow}]}
+        steps:
+          - {at: 0, caption: "Delete the HTTPS rule, or switch the default from deny to allow, then replay."}
+          - {at: 1, tcp: {from: pc1, to: 10.0.2.10, port: 443}, caption: "HTTPS works only while a rule allows it (or while everything is allowed)."}
+          - {at: 2, tcp: {from: pc1, to: 10.0.2.10, port: 22}, caption: "SSH is blocked by 'default deny'. Switch the default to allow and the server is wide open: that's why firewalls deny by default."}
+      points:
+        - {title: Top to bottom, text: "Rules are checked in order; the first match wins.", eng: "Ordered ACL evaluation, first match.", step: 1}
+        - {title: Default deny, text: "Anything no rule allows is blocked.", eng: "Implicit deny; open only required flows.", step: 3}
+        - {title: Replies are remembered, text: "Allowed conversations get their replies without extra rules.", eng: "Stateful inspection tracks sessions.", step: 2}
+        - {title: Refused vs timed out, text: "A blocked port usually times out; a closed port is refused.", eng: "Drop vs reset."}
+      words:
+        - [Firewall, A device that allows or blocks traffic using rules.]
+        - [Rule, "One line like 'allow tcp from staff to web server port 443'."]
+        - [Default deny, Block everything that no rule allows.]
+        - [DMZ, A separate network for servers the outside world can reach.]
+      checks:
+        - id: first-match
+          type: predict
+          prompt: "Rule 1: deny tcp any → web 443. Rule 2: allow tcp staff → web 443. Staff opens HTTPS to the web server. What happens?"
+          options: [Allowed by rule 2, Denied by rule 1, Allowed because staff are trusted]
+          answer: 1
+          explain: Rules are checked top to bottom and rule 1 matches first.
+        - id: default-deny
+          type: mcq
+          prompt: The firewall's default is deny and no rule mentions port 22. Someone tries SSH. What happens?
+          options: [It's allowed, It's blocked, The firewall asks the user]
+          answer: 1
+          explain: Anything not explicitly allowed is blocked.
+        - id: least
+          type: mcq
+          prompt: A web server only needs HTTPS. Which rule is best?
+          options: [Allow everything to the server, Allow tcp 443 to the server, Allow all ports from 1 to 1024]
+          answer: 1
+          explain: "Open only what's needed: least privilege."
+      net_lab:
+        intro: "The new firewall blocks everything. Let staff use the website (HTTPS) and ping the server, but keep SSH and Telnet closed."
+        start: fw
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: Staff1, x: 10, y: 35, ip: 10.0.1.11/24, gw: 10.0.1.1}
+            - {id: pc2, kind: laptop, name: Staff2, os: linux, x: 10, y: 80, ip: 10.0.1.12/24, gw: 10.0.1.1}
+            - {id: sw1, kind: switch, name: StaffSwitch, x: 32, y: 55}
+            - {id: fw, kind: firewall, name: Firewall, x: 58, y: 55, ports: [{name: lan, ip: 10.0.1.1/24}, {name: dmz, ip: 10.0.2.1/24}], policy: deny}
+            - {id: web, kind: server, name: WebServer, x: 88, y: 55, ip: 10.0.2.10/24, gw: 10.0.2.1, services: [22, 23, 80, 443]}
+          links: ["pc1 sw1", "pc2 sw1", "sw1 fw:lan", "fw:dmz web"]
+        goals:
+          - {text: "Staff1 can open https://10.0.2.10", tcp: {from: pc1, to: 10.0.2.10, port: 443}}
+          - {text: "Staff2 can ping the web server", ping: {from: pc2, to: 10.0.2.10}}
+          - {text: "SSH (22) to the web server stays blocked", tcp: {from: pc1, to: 10.0.2.10, port: 22, ok: false}}
+          - {text: "Telnet (23) stays blocked", tcp: {from: pc2, to: 10.0.2.10, port: 23, ok: false}}
+        tryCommands:
+          fw: ["enable", "show firewall", "configure terminal", "firewall allow tcp 10.0.1.0/24 10.0.2.10 443", "firewall allow icmp 10.0.1.0/24 any", "end", "show firewall"]
+          pc1: ["curl https://10.0.2.10", "telnet 10.0.2.10 22"]
+        solution:
+          - {dev: fw, cmd: "enable"}
+          - {dev: fw, cmd: "configure terminal"}
+          - {dev: fw, cmd: "firewall allow tcp 10.0.1.0/24 10.0.2.10 443"}
+          - {dev: fw, cmd: "firewall allow icmp 10.0.1.0/24 any"}
+
+  - slug: ping-and-traceroute
+    title: "ping and traceroute: is it reachable, and where does it stop?"
+    summary: ping tests the whole trip; traceroute lists every router on the way, so you can see where it breaks.
+    minutes: 12
+    body:
+      objectives:
+        - Read ping results (reply, timed out, unreachable)
+        - Read a traceroute and find where the path stops
+        - Fix a missing route that traceroute pointed to
+      intro: >-
+        ping sends a small message and waits for the answer: if it comes back, the whole trip
+        works in both directions. traceroute shows every router on the way, one by one. When
+        something is broken, traceroute's list stops at the last router that worked, so you know
+        exactly where to look. On Windows the command is tracert.
+      intro_eng: >-
+        ping uses ICMP echo request/reply and reports round-trip time and TTL. traceroute sends
+        probes with TTL 1, 2, 3...; each router that decrements TTL to zero returns ICMP Time
+        Exceeded, revealing the path. "* * *" means no answer at that hop, often a missing route
+        or a filter beyond it.
+      scenes:
+        - engine: net
+          title: Which routers does a message pass?
+          track: [The path, Ping, Traceroute]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1, dns: 8.8.8.8}
+              - {id: r1, kind: router, name: OfficeRouter, x: 32, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 10.0.0.1/30}], routes: [{net: 0.0.0.0/0, via: 10.0.0.2}]}
+              - {id: r2, kind: router, name: EdgeRouter, x: 60, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}, {net: 192.168.1.0/24, via: 10.0.0.1}]}
+              - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+            links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 inet:isp"]
+          steps:
+            - {at: 0, show: [pc1, r1, r2, inet], caption: "PC1, two routers, then the internet."}
+            - {at: 1, ping: {from: pc1, to: 93.184.216.34}, caption: "ping: the message goes all the way and the reply comes back. One word: reachable."}
+            - {at: 2, trace: {from: pc1, to: 93.184.216.34}, caption: "traceroute: each router on the way answers in turn. The list shows the path: office router, edge router, provider, website."}
+      try_scene:
+        engine: net
+        title: Where does it stop?
+        track: [The path, Traceroute]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: r1, kind: router, name: OfficeRouter, x: 32, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 10.0.0.1/30}], routes: [{net: 0.0.0.0/0, via: 10.0.0.2}]}
+            - {id: r2, kind: router, name: EdgeRouter, x: 60, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}, {net: 192.168.1.0/24, via: 10.0.0.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}}}
+          links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 inet:isp"]
+        switches:
+          - {id: edge, label: "Edge router's internet route", label_on: "ON · default via the provider", label_off: "OFF · removed", track: 1, if_off: [{dev: r2, routes: [{net: 192.168.1.0/24, via: 10.0.0.1}]}]}
+          - {id: link, label: "Cable between the routers", label_on: "ON · connected", label_off: "OFF · unplugged", track: 1, if_off: [{dev: r2, port: g0/0, up: false}]}
+        steps:
+          - {at: 0, caption: "Break the edge router's route or the cable between the routers, then replay the traceroute."}
+          - {at: 1, trace: {from: pc1, to: 93.184.216.34}, caption: "The list stops at the last router that could still help. That's where to look first."}
+      points:
+        - {title: ping is yes or no, text: "Replies mean the trip works both ways.", eng: "ICMP echo; time and TTL hint at distance.", step: 1}
+        - {title: traceroute shows the path, text: "Each line is one router on the way.", eng: "Incrementing TTL reveals each hop.", step: 2}
+        - {title: Where it stops, text: "The last line that answered is the last router that worked.", eng: "Investigate the next hop's routes, links and filters."}
+        - {title: Some routers stay quiet, text: "A '*' line can also mean a router simply doesn't answer traceroute.", eng: "ICMP may be rate-limited or filtered."}
+      words:
+        - [traceroute, "Lists every router on the way to a destination (tracert on Windows)."]
+        - [Hop, One router on the way.]
+        - [TTL, "Time to live: how many more routers a message may pass."]
+        - [Request timed out, No reply arrived in time.]
+      checks:
+        - id: ping-means
+          type: mcq
+          prompt: ping 8.8.8.8 gets replies. What does that prove?
+          options: [DNS works, The path to 8.8.8.8 and back works, The website loads]
+          answer: 1
+          explain: Only the round trip by address is proven; names and web services are separate.
+        - id: trace-stop
+          type: predict
+          prompt: "traceroute shows: 1 192.168.1.1, 2 10.0.0.2, then only * * * lines. Where should you look first?"
+          options: [The PC's cable, The router at 10.0.0.2 and what comes after it, The DNS server]
+          answer: 1
+          explain: The path worked up to 10.0.0.2; the problem is at or just after it.
+        - id: tracert-cmd
+          type: mcq
+          prompt: What's traceroute called on Windows?
+          options: [trace, tracert, pathping only]
+          answer: 1
+          explain: tracert on Windows, traceroute on Linux and macOS.
+      net_lab:
+        intro: "PC1 can't reach the internet. Use tracert to find where the path stops, then fix that router."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1, dns: 8.8.8.8}
+            - {id: r1, kind: router, name: OfficeRouter, x: 32, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 10.0.0.1/30}], routes: [{net: 0.0.0.0/0, via: 10.0.0.2}]}
+            - {id: r2, kind: router, name: EdgeRouter, x: 60, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 192.168.1.0/24, via: 10.0.0.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 90, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 inet:isp"]
+        goals:
+          - {text: "PC1 can ping 93.184.216.34", ping: {from: pc1, to: 93.184.216.34}}
+          - {text: "PC1 can ping example.com by name", ping: {from: pc1, to: example.com}}
+        tryCommands:
+          pc1: ["tracert 93.184.216.34", "ping 10.0.0.2", "ping example.com"]
+          r2: ["enable", "show ip route", "configure terminal", "ip route 0.0.0.0 0.0.0.0 203.0.113.1", "end"]
+        solution:
+          - {dev: r2, cmd: "enable"}
+          - {dev: r2, cmd: "conf t"}
+          - {dev: r2, cmd: "ip route 0.0.0.0 0.0.0.0 203.0.113.1"}
+
+  - slug: testing-services
+    title: "Testing services: nslookup, telnet and curl"
+    summary: Test each layer on its own - the name, the port, then the page - to find exactly what's broken.
+    minutes: 12
+    body:
+      objectives:
+        - Test a name with nslookup or dig
+        - Test a port with telnet or nc
+        - Fetch a page with curl and read the error
+      intro: >-
+        "The website doesn't work" can mean many things. Test one piece at a time. nslookup
+        checks the name. telnet (or nc on Linux) checks that something answers on the port.
+        curl fetches the page itself. The first test that fails tells you where the problem is.
+      intro_eng: >-
+        Layered testing isolates faults: DNS resolution (nslookup/dig), TCP reachability to the
+        service port (telnet, nc -zv, Test-NetConnection), then the application response (curl).
+        A refused port means the host is up with no listener; a timeout suggests filtering or
+        routing.
+      scenes:
+        - engine: net
+          title: Name, port, page
+          track: [The setup, The name, The port, The page]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.53}
+              - {id: sw1, kind: switch, name: Switch, x: 40, y: 55}
+              - {id: dns, kind: server, name: DNS, x: 70, y: 22, ip: 192.168.10.53/24, records: {app.company.lan: 192.168.10.80}}
+              - {id: app, kind: server, name: AppServer, x: 70, y: 85, ip: 192.168.10.80/24, services: [443]}
+            links: ["pc1 sw1", "dns sw1", "app sw1"]
+          steps:
+            - {at: 0, show: [pc1, sw1, dns, app], caption: "A user can't open https://app.company.lan. Let's test it piece by piece."}
+            - {at: 1, dns: {from: pc1, name: app.company.lan}, caption: "1. nslookup app.company.lan: the DNS server answers 192.168.10.80. The name is fine."}
+            - {at: 2, tcp: {from: pc1, to: app.company.lan, port: 443}, caption: "2. telnet app.company.lan 443: connected. Something is listening on the HTTPS port."}
+            - {at: 3, tcp: {from: pc1, to: app.company.lan, port: 443}, caption: "3. curl https://app.company.lan returns the page. Every layer works, so the problem is on the user's side, like the browser."}
+      try_scene:
+        engine: net
+        title: Which test fails first?
+        track: [The setup, Name, Port]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.53}
+            - {id: sw1, kind: switch, name: Switch, x: 40, y: 55}
+            - {id: dns, kind: server, name: DNS, x: 70, y: 22, ip: 192.168.10.53/24, records: {app.company.lan: 192.168.10.80}}
+            - {id: app, kind: server, name: AppServer, x: 70, y: 85, ip: 192.168.10.80/24, services: [443]}
+          links: ["pc1 sw1", "dns sw1", "app sw1"]
+        switches:
+          - {id: rec, label: "DNS record for app.company.lan", label_on: "ON · present", label_off: "OFF · missing", track: 1, if_off: [{dev: dns, records: {}}]}
+          - {id: svc, label: "Web service on the app server", label_on: "ON · running", label_off: "OFF · stopped", track: 2, if_off: [{dev: app, services: []}]}
+        steps:
+          - {at: 0, caption: "Break the DNS record or stop the web service, then run the tests again."}
+          - {at: 1, dns: {from: pc1, name: app.company.lan}, caption: "Test 1, the name. A missing record fails here."}
+          - {at: 2, tcp: {from: pc1, to: 192.168.10.80, port: 443}, caption: "Test 2, the port (by address). A stopped service is refused here, even when the name works."}
+      points:
+        - {title: One layer at a time, text: "Name, then port, then page. The first failure points to the problem.", eng: "Isolate: resolution, transport, application.", step: 0}
+        - {title: nslookup / dig, text: "Checks the name only.", eng: "Queries the configured resolver for A records.", step: 1}
+        - {title: telnet / nc, text: "Checks that something answers on a port.", eng: "TCP handshake test; refused vs timeout.", step: 2}
+        - {title: curl, text: "Fetches the page and shows the real error message.", eng: "HTTP client; -I for headers only.", step: 3}
+      words:
+        - [nslookup, Asks DNS for the address of a name.]
+        - [telnet, "Opens a connection to a port; handy to test if it's open."]
+        - [nc, "Netcat: Linux tool to test ports (nc -zv host port)."]
+        - [curl, A command that fetches web pages.]
+      checks:
+        - id: order-tests
+          type: order
+          prompt: Put the tests for "the website doesn't open" in a sensible order.
+          items: [Look up the name (nslookup), Test the port (telnet or nc), Fetch the page (curl)]
+          explain: Name first, then the port, then the application itself.
+        - id: refused-means
+          type: mcq
+          prompt: nslookup works, but telnet to port 443 says "connection refused". What's wrong?
+          options: [DNS, The web service isn't listening on 443, The PC has no IP address]
+          answer: 1
+          explain: The server answered, so the network is fine; nothing listens on that port.
+        - id: nx
+          type: predict
+          prompt: nslookup says "Non-existent domain". What do you check next?
+          options: [The cable, The DNS record or the spelling of the name, The web server's software]
+          answer: 1
+          explain: The name itself can't be found; fix the record or the typo first.
+      net_lab:
+        intro: "Two things are broken: the PC asks the wrong DNS server, and the app server's web service is stopped. Find them with the tests and fix both."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.5}
+            - {id: sw1, kind: switch, name: Switch, x: 40, y: 55}
+            - {id: dns, kind: server, name: DNS, x: 70, y: 22, ip: 192.168.10.53/24, records: {app.company.lan: 192.168.10.80}}
+            - {id: app, kind: server, name: AppServer, x: 70, y: 85, ip: 192.168.10.80/24, services: [22]}
+          links: ["pc1 sw1", "dns sw1", "app sw1"]
+        goals:
+          - {text: "nslookup app.company.lan works on PC1", dns: {from: pc1, name: app.company.lan}}
+          - {text: "Port 443 on app.company.lan is open", tcp: {from: pc1, to: app.company.lan, port: 443}}
+        tryCommands:
+          pc1: ["nslookup app.company.lan", "ipconfig /all", "netsh interface ip set dns \"Ethernet\" static 192.168.10.53", "telnet app.company.lan 443", "curl https://app.company.lan"]
+          app: ["ss -tln", "sudo systemctl start nginx"]
+        solution:
+          - {dev: pc1, cmd: "netsh interface ip set dns \"Ethernet\" static 192.168.10.53"}
+          - {dev: app, cmd: "sudo systemctl start nginx"}
+
+  - slug: windows-vs-linux
+    title: "Windows and Linux network commands"
+    summary: The same jobs, different words. A side-by-side cheat sheet you can try on real (simulated) machines.
+    minutes: 12
+    body:
+      objectives:
+        - Match Windows commands to their Linux equivalents
+        - Set an address, gateway and DNS from the command line on both
+        - Check your work with ping, nslookup and traceroute
+      intro: >-
+        Windows and Linux do the same networking jobs with different commands. Windows: ipconfig,
+        ping, tracert, nslookup, arp -a, netsh. Linux: ip a, ip route, ping, traceroute, dig,
+        ip neigh. Learn them in pairs and you can work on any machine.
+      intro_eng: >-
+        Windows exposes configuration via ipconfig/netsh (or PowerShell's Get-NetIPAddress /
+        New-NetIPAddress); Linux uses iproute2 (ip addr, ip route, ip neigh), resolv.conf or
+        systemd-resolved for DNS, and dhclient or NetworkManager for DHCP. Diagnostics map
+        one-to-one: tracert/traceroute, nslookup/dig, arp -a/ip neigh.
+      scenes:
+        - engine: net
+          title: Same network, two systems
+          track: [Two machines, See the settings, Talk]
+          net:
+            devices:
+              - {id: win, kind: pc, name: WindowsPC, x: 15, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+              - {id: lnx, kind: laptop, name: LinuxLaptop, os: linux, x: 85, y: 55, ip: 192.168.1.20/24, gw: 192.168.1.1}
+              - {id: r1, kind: router, name: Router, x: 50, y: 85, ports: [{name: g0/0, ip: 192.168.1.1/24}]}
+            links: ["win sw1", "lnx sw1", "sw1 r1:g0/0"]
+          steps:
+            - {at: 0, show: [win, lnx, sw1, r1], caption: "A Windows PC and a Linux laptop on the same network."}
+            - {at: 1, notes: {win: "ipconfig · route print · arp -a", lnx: "ip a · ip route · ip neigh"}, caption: "Same questions, different words: ipconfig ↔ ip a, route print ↔ ip route, arp -a ↔ ip neigh."}
+            - {at: 2, ping: {from: lnx, to: 192.168.1.10}, notes: {win: "tracert · nslookup", lnx: "traceroute · dig"}, caption: "ping works the same on both. tracert ↔ traceroute, nslookup ↔ dig. Try them all in the lab."}
+      try_scene:
+        engine: net
+        title: Same mistake, same result
+        track: [Two networks, Ping]
+        net:
+          devices:
+            - {id: win, kind: pc, name: WindowsPC, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: r1, kind: router, name: Router, x: 50, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 192.168.2.1/24}]}
+            - {id: lnx, kind: laptop, name: LinuxLaptop, os: linux, x: 90, y: 55, ip: 192.168.2.20/24, gw: 192.168.2.1}
+          links: ["win r1:g0/0", "r1:g0/1 lnx"]
+        switches:
+          - {id: wingw, label: "Windows gateway", label_on: "ON · 192.168.1.1", label_off: "OFF · none", track: 1, if_off: [{dev: win, gateway: null}]}
+          - {id: lnxgw, label: "Linux gateway", label_on: "ON · 192.168.2.1", label_off: "OFF · none", track: 1, if_off: [{dev: lnx, gateway: null}]}
+        steps:
+          - {at: 0, caption: "Each machine is on its own network. Remove either one's gateway."}
+          - {at: 1, ping: {from: win, to: 192.168.2.20}, caption: "Windows says 'General failure' or 'Request timed out'; Linux says 'Network is unreachable'. Different words, same cause."}
+      points:
+        - {title: Settings, text: "Windows: ipconfig /all. Linux: ip a, ip route, cat /etc/resolv.conf.", eng: "netsh / PowerShell vs iproute2.", step: 1}
+        - {title: Change an address, text: "Windows: netsh interface ip set address. Linux: sudo ip addr add.", eng: "Persistent config: adapter settings vs netplan/NetworkManager."}
+        - {title: Diagnose, text: "tracert ↔ traceroute, nslookup ↔ dig, arp -a ↔ ip neigh.", eng: "Equivalent probes on both platforms.", step: 2}
+        - {title: DHCP, text: "Windows: ipconfig /renew. Linux: sudo dhclient eth0.", eng: "Lease renewal commands."}
+      words:
+        - [ipconfig, Windows command that shows (and renews) network settings.]
+        - [ip, "Linux command for addresses (ip a), routes (ip route) and neighbours (ip neigh)."]
+        - [netsh, Windows command that changes network settings.]
+        - [dig, Linux DNS lookup tool.]
+      checks:
+        - id: pair1
+          type: mcq
+          prompt: What's the Linux version of ipconfig?
+          options: [ifup, ip a, netstat]
+          answer: 1
+          explain: ip a (ip address) shows addresses; ip route shows the gateway.
+        - id: pair2
+          type: mcq
+          prompt: On Windows, which command shows the ARP table?
+          options: [arp -a, ip neigh, show arp]
+          answer: 0
+          explain: arp -a on Windows; ip neigh on Linux; show arp on a router.
+        - id: renew
+          type: mcq
+          prompt: How do you ask DHCP for a new address on Linux?
+          options: [ipconfig /renew, sudo dhclient eth0, netsh dhcp]
+          answer: 1
+          explain: dhclient asks the DHCP server again.
+      net_lab:
+        intro: "Set up both machines from the command line: a Windows PC on network 1 and a Linux laptop on network 2, with the router in between and the office DNS server."
+        start: win
+        net:
+          devices:
+            - {id: win, kind: pc, name: WindowsPC, x: 10, y: 35}
+            - {id: dns, kind: server, name: DNS, x: 10, y: 85, ip: 192.168.1.53/24, gw: 192.168.1.1, records: {files.office.lan: 192.168.1.20}}
+            - {id: sw1, kind: switch, name: Switch1, x: 32, y: 58}
+            - {id: r1, kind: router, name: Router, x: 58, y: 58, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 192.168.2.1/24}]}
+            - {id: lnx, kind: laptop, name: LinuxLaptop, os: linux, x: 88, y: 58}
+          links: ["win sw1", "dns sw1", "sw1 r1:g0/0", "r1:g0/1 lnx"]
+        goals:
+          - {text: "WindowsPC is 192.168.1.10/24", ip: {dev: win, in: 192.168.1.10/32}}
+          - {text: "LinuxLaptop is 192.168.2.20/24", ip: {dev: lnx, in: 192.168.2.20/32}}
+          - {text: "WindowsPC can ping LinuxLaptop", ping: {from: win, to: 192.168.2.20}}
+          - {text: "LinuxLaptop can look up files.office.lan", dns: {from: lnx, name: files.office.lan}}
+        tryCommands:
+          win: ["netsh interface ip set address \"Ethernet\" static 192.168.1.10 255.255.255.0 192.168.1.1", "ipconfig", "tracert 192.168.2.20"]
+          lnx: ["sudo ip addr add 192.168.2.20/24 dev eth0", "sudo ip route add default via 192.168.2.1", "echo 'nameserver 192.168.1.53' | sudo tee /etc/resolv.conf", "dig files.office.lan +short"]
+        solution:
+          - {dev: win, cmd: "netsh interface ip set address \"Ethernet\" static 192.168.1.10 255.255.255.0 192.168.1.1"}
+          - {dev: lnx, cmd: "sudo ip addr add 192.168.2.20/24 dev eth0"}
+          - {dev: lnx, cmd: "sudo ip route add default via 192.168.2.1"}
+          - {dev: lnx, cmd: "echo 'nameserver 192.168.1.53' | sudo tee /etc/resolv.conf"}

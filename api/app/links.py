@@ -438,7 +438,9 @@ STATIC_PAGES = [
 @public.get("/sitemap.xml")
 async def sitemap(db: DbDep, settings: SettingsDep) -> Response:
     base = settings.public_site_url.rstrip("/")
-    paths = list(STATIC_PAGES) + seo.sitemap_paths(await seo.cached_world(db))
+    paths = list(STATIC_PAGES) + seo.sitemap_paths(
+        await seo.cached_world(db), await seo.other_courses(db)
+    )
     owner = settings.links_owner_handle.lower()
     for handle in await db.scalars(
         select(LinkCreator.handle).where(LinkCreator.published.is_(True))

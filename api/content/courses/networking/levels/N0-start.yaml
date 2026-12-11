@@ -1,0 +1,100 @@
+number: 0
+slug: net-start
+title: Start here
+summary: Two computers, one cable, and the first message between them.
+hours: 1
+optional: true
+topics:
+  - slug: what-is-a-network
+    title: What is a computer network?
+    summary: Devices connected so they can send each other messages, each with its own address.
+    minutes: 8
+    body:
+      objectives:
+        - Say what a network is in one sentence
+        - Name the three things two computers need to talk
+        - Send your first ping in a simulator
+      intro: >-
+        A network is devices connected so they can send each other messages. To talk, two
+        computers need three things: a connection (a cable or Wi-Fi), an address each, and a
+        shared language. Everything else in networking builds on this.
+      intro_eng: >-
+        A network is a set of nodes joined by links that exchange data using agreed protocols.
+        On a local Ethernet network, hosts are connected through a switch, identified by IP
+        addresses at layer 3 and MAC addresses at layer 2, and talk using the TCP/IP suite.
+      scenes:
+        - engine: net
+          title: How do two computers talk?
+          track: [A computer, Another one, A switch, Ping]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 18, y: 55, ip: 192.168.1.10/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+              - {id: pc2, kind: pc, name: PC2, x: 82, y: 55, ip: 192.168.1.20/24}
+            links: ["pc1 sw1", "pc2 sw1"]
+          steps:
+            - {at: 0, show: [pc1], notes: {pc1: "address 192.168.1.10"}, caption: "Here's a computer. Its address on the network is 192.168.1.10, like a house number."}
+            - {at: 1, show: [pc2], notes: {pc2: "address 192.168.1.20"}, caption: "A second computer, with its own address: 192.168.1.20."}
+            - {at: 2, show: [sw1], caption: "A switch connects them. Each computer plugs into the switch with a network cable."}
+            - {at: 3, ping: {from: pc1, to: 192.168.1.20}, caption: "PC1 sends a ping to PC2's address. PC2 answers. They're talking: that's a network."}
+      try_scene:
+        engine: net
+        title: What does a network need?
+        track: [The network, Ping]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 18, y: 55, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: pc2, kind: pc, name: PC2, x: 82, y: 55, ip: 192.168.1.20/24}
+          links: ["pc1 sw1", "pc2 sw1"]
+        switches:
+          - {id: cable, label: PC2's cable, label_on: "ON · plugged in", label_off: "OFF · unplugged", track: 0, if_off: [{dev: pc2, port: eth0, up: false}]}
+          - {id: addr, label: PC2's address, label_on: "ON · 192.168.1.20", label_off: "OFF · no address", track: 0, if_off: [{dev: pc2, port: eth0, ip: null, prefix: null}]}
+        steps:
+          - {at: 0, caption: "Two PCs on a switch. Below the picture you can unplug PC2's cable or remove its address."}
+          - {at: 1, ping: {from: pc1, to: 192.168.1.20}, caption: "PC1 pings PC2. Switch the cable or the address off and press Replay: either one breaks the conversation."}
+      points:
+        - {title: A connection, text: "Cables or Wi-Fi carry the signals between devices.", eng: "The physical and data-link layers (Ethernet, Wi-Fi) move frames between neighbours.", step: 2}
+        - {title: An address each, text: "Every device needs its own address so messages reach the right one.", eng: "IPv4 addresses identify hosts at layer 3; MAC addresses identify network cards at layer 2.", step: 1}
+        - {title: A shared language, text: "Both sides follow the same rules, called protocols. Ping is one of the simplest.", eng: "Ping sends ICMP echo requests and waits for echo replies.", step: 3}
+      words:
+        - [Network, Devices connected so they can exchange messages.]
+        - [IP address, "A device's address on a network, like 192.168.1.10."]
+        - [Switch, A box that connects the devices of one network with cables.]
+        - [Ping, A test message that asks another device to answer.]
+      checks:
+        - id: three-things
+          type: multi
+          prompt: What do two computers need to talk on a network? Pick all that apply.
+          options: [A connection, An address each, The same screen size, A shared protocol]
+          answer: [0, 1, 3]
+          explain: Connection, addresses and a common protocol. Screen size has nothing to do with it.
+        - id: unplugged
+          type: predict
+          prompt: PC2's cable is unplugged. PC1 pings PC2. What happens?
+          options: [PC2 replies, No reply comes back, The switch replies instead]
+          answer: 1
+          explain: The message has no way to reach PC2, so nothing answers.
+        - id: what-is-ping
+          type: mcq
+          prompt: What does ping do?
+          options: [Speeds up the network, Asks another device to answer so you know it's reachable, Downloads a web page]
+          answer: 1
+          explain: Ping sends a small test message and waits for the reply.
+      net_lab:
+        intro: "PC2 is plugged in but has no address yet. Give it one, then test the connection."
+        start: pc2
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 18, y: 55, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: pc2, kind: pc, name: PC2, x: 82, y: 55}
+          links: ["pc1 sw1", "pc2 sw1"]
+        goals:
+          - {text: "Give PC2 the address 192.168.1.20 (mask 255.255.255.0)", ip: {dev: pc2, in: 192.168.1.20/32}}
+          - {text: "PC2 can ping PC1 (192.168.1.10)", ping: {from: pc2, to: 192.168.1.10}}
+        tryCommands:
+          pc2: ["ipconfig", "netsh interface ip set address \"Ethernet\" static 192.168.1.20 255.255.255.0", "ping 192.168.1.10"]
+          pc1: ["ipconfig", "ping 192.168.1.20"]
+        solution:
+          - {dev: pc2, cmd: "netsh interface ip set address \"Ethernet\" static 192.168.1.20 255.255.255.0"}

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from app.config import get_settings
-from app.content import check_content_tree, load_content_tree, sync_content
+from app.content import check_all_trees, load_all_trees, sync_content
 from app.core import Database
 
 
@@ -18,16 +18,17 @@ async def main(argv: list[str]) -> int:
     settings = get_settings()
     root = Path(settings.content_dir)
     if "--check" in argv:
-        tree = load_content_tree(root)
-        problems = check_content_tree(tree)
-        topics = sum(len(lv.get("topics", [])) for lv in tree["levels"])
+        trees = load_all_trees(root)
+        problems = check_all_trees(trees)
         if problems:
             print("Content problems:\n  " + "\n  ".join(problems))
             return 1
-        print(
-            f"Content OK: {len(tree['levels'])} levels, {topics} topics, "
-            f"{len(tree['labs'])} labs, {len(tree['guides'])} guides"
-        )
+        for tree in trees:
+            topics = sum(len(lv.get("topics", [])) for lv in tree["levels"])
+            print(
+                f"Content OK [{tree['slug']}]: {len(tree['levels'])} levels, {topics} topics, "
+                f"{len(tree['labs'])} labs, {len(tree['guides'])} guides"
+            )
         return 0
     db = Database(settings.database_url)
     async with db.sessionmaker() as session:

@@ -9,7 +9,8 @@ import { Icon } from "@/components/Icon";
 import { ErrorBox, Loading } from "@/components/Layout";
 import { api } from "@/lib/api";
 import { useApi, useSession } from "@/lib/session";
-import type { Curriculum, Question, SceneStep, Topic } from "@/lib/types";
+import type { Course, Curriculum, Question, SceneStep, Topic } from "@/lib/types";
+import { peekBoot } from "@/lib/boot";
 import { useTitle } from "@/lib/util";
 import { QuestionCard } from "@/practice/QuestionCard";
 import { FitBox } from "@/scenes/FitBox";
@@ -24,9 +25,15 @@ import { term_slug } from "./slug";
 // The code editor and Python sandbox are big; they load when Build opens (prefetched when idle).
 const loadBuild = () => import("./BuildStep");
 const BuildStep = lazy(() => loadBuild().then((m) => ({ default: m.BuildStep })));
+const NetLab = lazy(() => import("@/net/NetLab").then((m) => ({ default: m.NetLab })));
 
-type StepKey = "see" | "try" | "build" | "quiz" | "done";
-const LABEL: Record<StepKey, string> = { see: "See", try: "Try", build: "Build", quiz: "Quiz", done: "Done" };
+// Which course each topic belongs to, learned from every course list the player has loaded, so
+// opening a topic loads the right sidebar straight away.
+const topicCourse = new Map<string, string>();
+const courseHome = (slug: string | undefined) => (slug ? `/${slug.split("-")[0]}` : "/");
+
+type StepKey = "see" | "try" | "build" | "lab" | "quiz" | "done";
+const LABEL: Record<StepKey, string> = { see: "See", try: "Try", build: "Build", lab: "Lab", quiz: "Quiz", done: "Done" };
 const WELCOME_KEY = "hx-welcomed";
 const worldName = (n: number) => (n === 0 ? "Start here" : `World ${n}`);
 
@@ -231,6 +238,21 @@ function Search({ cur, open, onClose }: { cur: Curriculum | null; open: boolean;
 
 // ---------------------------------------------------------------- sidebar
 
+/** The courses on the site, as tabs at the top of the topic list. */
+function CourseSwitch({ current, onPick }: { current: string; onPick: () => void }) {
+  const { to } = useLang();
+  const { data } = useApi<Course[]>("/courses");
+  if (!data || data.length < 2) return null;
+  return (
+    <div className="p-courses" role="tablist" aria-label="Courses">
+      {data.map((c, i) => (
+        <Link key={c.slug} role="tab" aria-selected={c.slug === current} className={c.slug === current ? "on" : ""}
+          to={to(i === 0 ? "/" : courseHome(c.slug))} onClick={onPick}>{c.title}</Link>
+      ))}
+    </div>
+  );
+}
+
 function Sidebar({ cur, current, done, open, onClose }: { cur: Curriculum; current: string; done: Set<string>; open: boolean; onClose: () => void }) {
   const { to } = useLang();
   const here = cur.levels.find((lv) => lv.topics.some((t) => t.slug === current));
@@ -242,6 +264,7 @@ function Sidebar({ cur, current, done, open, onClose }: { cur: Curriculum; curre
     <>
       {open && <div className="p-scrim" onClick={onClose} aria-hidden="true" />}
       <nav className={`p-side ${open ? "open" : ""}`} aria-label="Topics">
+        <CourseSwitch current={cur.path.slug} onPick={onClose} />
         <div className="p-course">
           <b>{cur.path.title}</b>
           <div className="p-progress-row"><span>Your progress</span><span>{finished} / {total}</span></div>
@@ -300,17 +323,34 @@ function Sidebar({ cur, current, done, open, onClose }: { cur: Curriculum; curre
 
 // ---------------------------------------------------------------- the player
 
-export function Player({ home = false }: { home?: boolean }) {
+export function Player({ home = false, course }: { home?: boolean; course?: string }) {
   const params = useParams();
+  // The course: given by the page (/networking), or learned from the topic being opened.
+  const [courseKey, setCourseKey] = useState<string | undefined>(() => {
+    if (course) return course;
+    const s = params.slug;
+    if (!s) return undefined;
+    const booted = peekBoot<Topic>(`/topics/${s}`);
+    if (booted?.course) return booted.course.main ? undefined : booted.course.slug;
+    return topicCourse.get(s);
+  });
   const { user, celebrate } = useSession();
   const { to } = useLang();
   const fly = useFly();
   const [search, setSearch] = useSearchParams();
-  const { data: cur, error: curErr, reload: reloadCur } = useApi<Curriculum>("/curriculum");
+  const { data: cur, error: curErr, reload: reloadCur } = useApi<Curriculum>(courseKey ? `/curriculum?course=${courseKey}` : "/curriculum");
+  useEffect(() => {
+    if (cur && courseKey) for (const lv of cur.levels) for (const x of lv.topics) topicCourse.set(x.slug, courseKey);
+  }, [cur, courseKey]);
   const { done, refresh } = useProgress();
   const firstSlug = cur?.levels.find((lv) => lv.topics.length)?.topics[0]?.slug;
   const slug = params.slug ?? (home ? firstSlug : undefined);
   const { data: t, error, loading, reload } = useApi<Topic>(slug ? `/topics/${slug}` : null, [user?.id]);
+  useEffect(() => {
+    if (course || !t?.course) return;
+    const k = t.course.main ? undefined : t.course.slug;
+    if (k !== courseKey) setCourseKey(k);
+  }, [t?.course?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mode, setMode] = useState<"simple" | "eng">(user?.profile.explain_mode ?? "simple");
   const [sceneIdx, setSceneIdx] = useState(0);
 
@@ -322,7 +362,7 @@ export function Player({ home = false }: { home?: boolean }) {
   const [sceneAt, setSceneAt] = useState<number | null>(null);
   const phone = useMedia("(max-width: 700px)");
   const sentWatched = useRef(false);
-  useTitle(home ? "Learn agentic AI with visuals" : (t?.title ?? "Learn"));
+  useTitle(home ? (course ? "Learn networking with a simulator" : "Learn agentic AI with visuals") : (t?.title ?? "Learn"));
 
   // The player owns the whole screen: the page itself never scrolls.
   useEffect(() => {
@@ -344,7 +384,8 @@ export function Player({ home = false }: { home?: boolean }) {
     const quiz = b.checks;
     const steps: StepKey[] = ["see"];
     if (tryScene || tryQ) steps.push("try");
-    if (b.code || b.exercise) steps.push("build");
+    if (b.net_lab) steps.push("lab");
+    else if (b.code || b.exercise) steps.push("build");
     if (quiz.length) steps.push("quiz");
     return { steps, tryScene, tryQ, quiz };
   }, [t]);
@@ -430,7 +471,7 @@ export function Player({ home = false }: { home?: boolean }) {
     return frame(
       <main className="p-mid">
         <div className="p-missing"><h1>This topic doesn't exist</h1><p>It may have moved. Pick one from the list, or start at the beginning.</p>
-          <Link className="p-btn primary" to={to("/")}>Start learning</Link></div>
+          <Link className="p-btn primary" to={to(courseHome(courseKey))}>Start learning</Link></div>
         {error && error.status !== 404 && <ErrorBox error={error} retry={reload} />}
       </main>,
     );
@@ -496,6 +537,11 @@ export function Player({ home = false }: { home?: boolean }) {
           <Suspense fallback={<Loading label="Loading Python" />}><BuildStep t={t} phone={phone} /></Suspense>
         </div>
       )}
+      {step === "lab" && b.net_lab && (
+        <div className="p-panel p-netlab" key="lab">
+          <Suspense fallback={<Loading label="Loading the simulator" />}><NetLab key={t.slug} mode="lab" spec={b.net_lab} topic={t.slug} phone={phone} /></Suspense>
+        </div>
+      )}
       {step === "quiz" && (
         <div className="p-panel p-quiz" key="quiz">
           <QuestionStage topic={t.slug} questions={plan.quiz} passed={t.progress?.passed_ids ?? []} phone={phone} />
@@ -522,7 +568,7 @@ export function Player({ home = false }: { home?: boolean }) {
     <button type="button" className="p-btn primary" onClick={() => setSceneIdx((k) => k + 1)}>Next scene ({sceneIdx + 2}/{b.scenes.length}) →</button>
   ) : step === "done" ? (
     t.next ? <button type="button" className="p-btn primary" onClick={() => fly(to(`/learn/${t.next}`))}>Next topic →</button>
-      : <Link className="p-btn primary" to={to("/")}>Back to the start</Link>
+      : <Link className="p-btn primary" to={to(courseHome(courseKey))}>Back to the start</Link>
   ) : (
     <button type="button" className="p-btn primary" onClick={() => go(nextStep!)}>{nextLabel} →</button>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { type ComponentType, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/Icon";
 import type { Scene, SceneStep } from "@/lib/types";
@@ -411,7 +411,10 @@ function CodeStage({ scene, step, index, steps, reveal }: EngineProps) {
   );
 }
 
+// The network simulator loads only when a networking lesson needs it.
+const NetStage = lazy(() => import("@/net/NetStage").then((m) => ({ default: m.NetStage })));
+
 export const ENGINES: Record<string, ComponentType<EngineProps>> = {
   flow: FlowStage, tokens: TokensStage, bars: BarsStage, space: SpaceStage,
-  slicer: SlicerStage, graph: GraphStage, meter: MeterStage, code: CodeStage,
+  slicer: SlicerStage, graph: GraphStage, meter: MeterStage, code: CodeStage, net: NetStage,
 };

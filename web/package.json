@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check-network": "NET_CONTENT=1 vitest run src/net/content.test.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",

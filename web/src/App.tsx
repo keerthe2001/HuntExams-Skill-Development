@@ -12,6 +12,7 @@ import type { ComponentType } from "react";
 function lz<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) {
   return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<Record<string, unknown>> })));
 }
+const Playground = lazy(() => import("@/net/Playground").then((m) => ({ default: m.Playground })));
 const appPages = () => import("@/pages/AppPages");
 const Dashboard = lz(appPages, "Dashboard");
 const Diagnostic = lz(appPages, "Diagnostic");
@@ -68,6 +69,7 @@ export function App() {
             <Route key={lang || "en"} path={lang || undefined}>
               <Route index element={<Player home />} />
               <Route path="learn/:slug" element={<Player />} />
+              <Route path="networking" element={<Player home course="networking-basics" />} />
               <Route element={<PublicLayout />}>
                 <Route path="glossary" element={<GlossaryIndex />} />
                 <Route path="glossary/:term" element={<GlossaryTerm />} />
@@ -113,6 +115,7 @@ export function App() {
           </Route>
           {/* Focus screens: no site chrome, so nothing competes with the lesson. */}
           <Route path="lab/:slug" element={<LabPage />} />
+          <Route path="networking/playground" element={<Playground />} />
           <Route path="diagnostic/:slug" element={<RequireAuth><Diagnostic /></RequireAuth>} />
           <Route element={<PublicLayout />}><Route path="*" element={<NotFound />} /></Route>
         </Routes>

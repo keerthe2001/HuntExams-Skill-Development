@@ -23,6 +23,7 @@ from app.learning import (
 )
 from app.models import (
     Activity,
+    CareerPath,
     Lab,
     LabProgress,
     Level,
@@ -69,8 +70,9 @@ async def _progress(db, user: User, topic: Topic) -> TopicProgress:  # type: ign
 
 
 async def _level_unlocked(db, user: User, level_id: int) -> bool:  # type: ignore[no-untyped-def]
-    state = await learner_state(db, user)
     level = await db.get(Level, level_id)
+    path = await db.get(CareerPath, level.path_id)
+    state = await learner_state(db, user, path=path)
     return any(lv["number"] == level.number and lv["unlocked"] for lv in state["levels"])
 
 
@@ -88,14 +90,44 @@ async def _maybe_practised(db, user: User, topic: Topic, tp: TopicProgress, day)
     return gained
 
 
+async def _course_of(db, level: Level) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    path = await db.get(CareerPath, level.path_id)
+    main = await published_path(db)
+    return {"slug": path.slug, "title": path.title, "main": bool(main and main.id == path.id)}
+
+
 # ---------------------------------------------------------------- public reading
 
 
+@router.get("/courses")
+async def courses(db: DbDep) -> list[dict[str, Any]]:
+    """Every published course, main course first, with where it starts."""
+    out = []
+    for path in await db.scalars(
+        select(CareerPath)
+        .where(CareerPath.status == PublishStatus.PUBLISHED)
+        .order_by(CareerPath.id)
+    ):
+        levels = await published_levels(db, path.id)
+        first = next((t.slug for lv in levels for t in lv.__dict__["published_topics"]), None)
+        count = sum(len(lv.__dict__["published_topics"]) for lv in levels)
+        out.append(
+            {
+                "slug": path.slug,
+                "title": path.title,
+                "summary": path.summary,
+                "start": first,
+                "topics": count,
+            }
+        )
+    return out
+
+
 @router.get("/curriculum")
-async def curriculum(db: DbDep) -> dict[str, Any]:
-    path = await published_path(db)
+async def curriculum(db: DbDep, course: str | None = None) -> dict[str, Any]:
+    path = await published_path(db, course)
     if not path:
-        raise not_found("No career path is published yet.")
+        raise not_found("No such course is published.")
     levels = await published_levels(db, path.id)
     projects = {
         p.level_id: p
@@ -157,6 +189,7 @@ async def get_topic(slug: str, db: DbDep, user: OptionalUser) -> dict[str, Any]:
         "number": topic.number,
         "count": len(siblings),
         "level": {"number": level.number, "slug": level.slug, "title": level.title},
+        "course": await _course_of(db, level),
         "body": public_topic_body(topic.body),
         "lab": {"slug": lab.slug, "title": lab.title} if lab else None,
         "prev": siblings[idx - 1].slug if idx > 0 else None,
@@ -254,7 +287,7 @@ async def answer(
 
 
 class EventIn(BaseModel):
-    kind: Literal["code_run", "code_exercise_passed"]
+    kind: Literal["code_run", "code_exercise_passed", "net_lab_passed"]
     topic: str | None = Field(default=None, max_length=96)
 
 
@@ -275,6 +308,14 @@ async def event(body: EventIn, request: Request, db: DbDep, user: CurrentUser) -
         out["xp"] = await award(db, user.id, "code_exercise_passed", topic.slug)
         if out["xp"]:
             await log_activity(db, user.id, day, "code", f"Code exercise: {topic.title}", 5)
+    elif body.kind == "net_lab_passed" and body.topic:
+        topic = await _published_topic(db, body.topic)
+        if not topic.body.get("net_lab"):
+            raise api_error(400, "This lesson has no network lab.", "no_net_lab")
+        # Goals are checked by the simulator in the learner's browser: self-reported, like code.
+        out["xp"] = await award(db, user.id, "net_lab_passed", topic.slug)
+        if out["xp"]:
+            await log_activity(db, user.id, day, "lab", f"Network lab: {topic.title}", 5)
     await db.commit()
     return out
 

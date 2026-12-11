@@ -520,3 +520,10 @@ html.in-player, html.in-player body { height: 100%; overflow: hidden; }
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
   .p-side { transition: none; }
 }
+
+/* ---------------------------------------------------------------- courses + network lab */
+.p-courses { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; margin: 0 0 6px; border-radius: 12px; background: var(--card-2); }
+.p-courses a { flex: 1 1 auto; text-align: center; font-size: 13px; font-weight: 600; padding: 7px 8px; border-radius: 9px; color: var(--fg-2); text-decoration: none; line-height: 1.25; }
+.p-courses a.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 4px rgb(0 0 0 / .12); }
+.p-netlab { height: 100%; grid-template-rows: minmax(0, 1fr); }
+@container stage (max-width: 760px) { .p-netlab { height: auto; } }

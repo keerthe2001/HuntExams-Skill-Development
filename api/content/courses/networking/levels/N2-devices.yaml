@@ -1,0 +1,432 @@
+number: 2
+slug: net-devices
+title: Switches, routers and cables
+summary: What each box does, how to configure it, and why its lights matter.
+hours: 3
+topics:
+  - slug: cables-and-ports
+    title: "Cables, ports and link lights"
+    summary: Copper and fibre cables, ports that are up or down, and what a dead link looks like.
+    minutes: 10
+    body:
+      objectives:
+        - Tell copper and fibre links apart and say where each is used
+        - Read port status in show ip interface brief and ipconfig
+        - Bring a shut-down port and an unplugged card back up
+      intro: >-
+        Every network starts with cables. Copper cables (the ones with plastic RJ45 plugs) connect
+        PCs to switches over short distances. Fibre carries light over long distances, often
+        between switches, floors or buildings. A port can be up (green light, link working),
+        down (nothing plugged in or a broken cable) or shut down on purpose by an admin.
+      intro_eng: >-
+        Twisted-pair copper (Cat5e/Cat6, RJ45) runs up to 100 m at 1 Gb/s or more; fibre (single
+        or multi-mode, via SFP modules) runs much further and is immune to electrical noise.
+        Interface state has two parts: line status (physical link) and protocol status. A port
+        set to "shutdown" is administratively down; an unplugged one is down/down.
+      scenes:
+        - engine: net
+          title: How are the boxes wired together?
+          track: [Copper to the desk, Fibre uplink, Lights on, Traffic]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 12, y: 30, ip: 192.168.1.10/24, gw: 192.168.1.1}
+              - {id: pc2, kind: laptop, name: Laptop, os: linux, x: 12, y: 78, ip: 192.168.1.20/24, gw: 192.168.1.1}
+              - {id: sw1, kind: switch, name: FloorSwitch, x: 45, y: 54}
+              - {id: r1, kind: router, name: CoreRouter, x: 85, y: 54, ports: [{name: g0/0, ip: 192.168.1.1/24}]}
+            links: ["pc1 sw1", "pc2 sw1", {a: "sw1:fa0/8", b: "r1:g0/0", fiber: true}]
+          steps:
+            - {at: 0, show: [pc1, pc2, sw1], caption: "Desks connect to the floor switch with copper cables and RJ45 plugs, up to 100 metres long."}
+            - {at: 1, show: [r1], caption: "The switch connects to the core router over fibre (orange): light in glass, for longer distances."}
+            - {at: 2, notes: {sw1: "link lights: fa0/1 · fa0/2 · fa0/8"}, caption: "When both ends are plugged in and switched on, the port's light turns green: the link is up."}
+            - {at: 3, ping: {from: pc1, to: 192.168.1.1}, caption: "With every link up, PC1 reaches the router through the switch."}
+      try_scene:
+        engine: net
+        title: What does a dead link do?
+        track: [The network, Ping the router]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 12, y: 30, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: pc2, kind: laptop, name: Laptop, os: linux, x: 12, y: 78, ip: 192.168.1.20/24, gw: 192.168.1.1}
+            - {id: sw1, kind: switch, name: FloorSwitch, x: 45, y: 54}
+            - {id: r1, kind: router, name: CoreRouter, x: 85, y: 54, ports: [{name: g0/0, ip: 192.168.1.1/24}]}
+          links: ["pc1 sw1", "pc2 sw1", {a: "sw1:fa0/8", b: "r1:g0/0", fiber: true}]
+        switches:
+          - {id: uplink, label: "Fibre uplink", label_on: "ON · connected", label_off: "OFF · fibre unplugged", track: 1, if_off: [{dev: sw1, port: fa0/8, up: false}]}
+          - {id: rport, label: "Router port g0/0", label_on: "ON · no shutdown", label_off: "OFF · shut down by an admin", track: 1, if_off: [{dev: r1, port: g0/0, up: false}]}
+        steps:
+          - {at: 0, caption: "PC1 is about to ping the router. Unplug the fibre, or shut the router's port down."}
+          - {at: 1, ping: {from: pc1, to: 192.168.1.1}, caption: "One dead link anywhere on the path, and the router can't be reached. That's why the first check is always: are the lights on?"}
+      points:
+        - {title: Copper for desks, text: "RJ45 copper cables connect PCs, printers and phones, up to 100 m.", eng: "Cat5e/Cat6 twisted pair, 1 Gb/s+, PoE can power phones and access points.", step: 0}
+        - {title: Fibre for distance, text: "Fibre links switches and buildings over hundreds of metres or kilometres.", eng: "SFP modules; single-mode for long runs, multi-mode inside buildings.", step: 1}
+        - {title: Up, down, shut down, text: "Up = working. Down = no link (unplugged or broken). Administratively down = turned off on purpose.", eng: "show ip interface brief: Status/Protocol columns.", step: 2}
+      words:
+        - [RJ45, The plastic plug on a copper network cable.]
+        - [Fibre, A cable that carries light; used for long distances.]
+        - [Link light, The light by a port that shows the cable is connected and working.]
+        - [Administratively down, A port an admin turned off with the shutdown command.]
+      checks:
+        - id: long-link
+          type: mcq
+          prompt: Two buildings are 800 metres apart. Which cable joins their switches?
+          options: [Copper RJ45, Fibre, A phone cable]
+          answer: 1
+          explain: Copper Ethernet stops at 100 m; fibre goes much further.
+        - id: admin-down
+          type: mcq
+          prompt: show ip interface brief says "administratively down". What does it mean?
+          options: [The cable is broken, Someone turned the port off with shutdown, The PC has no IP address]
+          answer: 1
+          explain: Administratively down is a deliberate shutdown; fix it with no shutdown.
+        - id: first-check
+          type: order
+          prompt: "A user says: 'no network'. Put the first checks in a sensible order."
+          items: ["Is the cable plugged in and the light on?", "Does the PC have an IP address?", "Can it ping the gateway?", "Can it reach the website by name?"]
+          explain: Work up from the cable to the address, the gateway, then names. Most problems show up early.
+      net_lab:
+        intro: "The laptop's network card is turned off, and someone shut down the router's port. Bring both back so the laptop reaches the router."
+        start: pc2
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 12, y: 30, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: pc2, kind: laptop, name: Laptop, os: linux, x: 12, y: 78, ip: 192.168.1.20/24, gw: 192.168.1.1, ports: [{name: eth0, up: false}]}
+            - {id: sw1, kind: switch, name: FloorSwitch, x: 45, y: 54}
+            - {id: r1, kind: router, name: CoreRouter, x: 85, y: 54, ports: [{name: g0/0, ip: 192.168.1.1/24, up: false}]}
+          links: ["pc1 sw1", "pc2 sw1", {a: "sw1:fa0/8", b: "r1:g0/0", fiber: true}]
+        goals:
+          - {text: "The laptop can ping PC1", ping: {from: pc2, to: 192.168.1.10}}
+          - {text: "The laptop can ping the router (192.168.1.1)", ping: {from: pc2, to: 192.168.1.1}}
+        tryCommands:
+          pc2: ["ip link", "sudo ip link set eth0 up", "ping -c 2 192.168.1.1"]
+          r1: ["enable", "show ip interface brief", "configure terminal", "interface g0/0", "no shutdown", "end"]
+        solution:
+          - {dev: pc2, cmd: "sudo ip link set eth0 up"}
+          - {dev: r1, cmd: "enable"}
+          - {dev: r1, cmd: "conf t"}
+          - {dev: r1, cmd: "int g0/0"}
+          - {dev: r1, cmd: "no shut"}
+
+  - slug: switches
+    title: "Switches: delivering inside one network"
+    summary: A switch learns which device is on which port and sends each message only where it needs to go.
+    minutes: 10
+    body:
+      objectives:
+        - Explain how a switch learns MAC addresses
+        - Read the MAC address table
+        - Find and fix a port that was turned off
+      intro: >-
+        A switch connects the devices of one network. It reads the MAC address on every message
+        and remembers which port it came from. Next time a message is for that device, the switch
+        sends it out of that one port only, instead of to everyone.
+      intro_eng: >-
+        A switch is a layer-2 device. It learns source MAC addresses per port into its MAC
+        address table (CAM table), forwards known unicast frames out of one port, and floods
+        broadcasts and unknown destinations out of all ports in the same VLAN.
+      scenes:
+        - engine: net
+          title: How does the switch know where to send?
+          track: [The office, First message, The table, Next message]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 12, y: 70, ip: 192.168.1.10/24}
+              - {id: pc2, kind: pc, name: PC2, x: 38, y: 82, ip: 192.168.1.20/24}
+              - {id: pc3, kind: pc, name: PC3, x: 64, y: 82, ip: 192.168.1.30/24}
+              - {id: pc4, kind: laptop, name: Laptop, os: linux, x: 88, y: 70, ip: 192.168.1.40/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            links: ["pc1 sw1", "pc2 sw1", "pc3 sw1", "pc4 sw1"]
+          steps:
+            - {at: 0, show: [sw1, pc1, pc2, pc3, pc4], caption: "Four devices on one switch, each on its own port."}
+            - {at: 1, ping: {from: pc1, to: 192.168.1.40}, caption: "PC1 sends to the laptop. The first question goes to everyone; the switch notes which port each answer came from."}
+            - {at: 2, notes: {sw1: "PC1 → fa0/1 · Laptop → fa0/4"}, caption: "The switch's MAC address table now says: PC1 is on port fa0/1, the laptop on fa0/4."}
+            - {at: 3, ping: {from: pc1, to: 192.168.1.40}, caption: "The next message goes only out of port fa0/4. PC2 and PC3 never see it."}
+      try_scene:
+        engine: net
+        title: What happens when a switch port is off?
+        track: [The office, Ping the laptop]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 12, y: 70, ip: 192.168.1.10/24}
+            - {id: pc2, kind: pc, name: PC2, x: 38, y: 82, ip: 192.168.1.20/24}
+            - {id: pc3, kind: pc, name: PC3, x: 64, y: 82, ip: 192.168.1.30/24}
+            - {id: pc4, kind: laptop, name: Laptop, os: linux, x: 88, y: 70, ip: 192.168.1.40/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+          links: ["pc1 sw1", "pc2 sw1", "pc3 sw1", "pc4 sw1"]
+        switches:
+          - {id: p4, label: "Switch port fa0/4", label_on: "ON · enabled", label_off: "OFF · shut down", track: 1, if_off: [{dev: sw1, port: fa0/4, up: false}]}
+        steps:
+          - {at: 0, caption: "PC1 is about to message the laptop on port fa0/4. Below, shut that port down."}
+          - {at: 1, ping: {from: pc1, to: 192.168.1.40}, caption: "With fa0/4 shut down, the switch has nowhere to send it. The laptop is cut off even though its cable is fine."}
+      points:
+        - {title: Learns by listening, text: "Every message tells the switch which port a MAC address lives on.", eng: "Source MAC learning populates the CAM table with port and VLAN.", step: 1}
+        - {title: Sends only where needed, text: "Known devices get messages on their port only; that keeps the network fast and private.", eng: "Known unicast is forwarded; unknown unicast and broadcast are flooded.", step: 3}
+        - {title: Same network only, text: "A switch connects one network. To reach another network you need a router.", eng: "Layer 2 forwarding stays within a broadcast domain (VLAN)."}
+      words:
+        - [MAC address table, "The switch's list of which MAC address is on which port."]
+        - [Flooding, Sending a message out of every port because the destination isn't known yet.]
+        - [Port, A socket on a switch or router where a cable plugs in.]
+      checks:
+        - id: switch-learns
+          type: mcq
+          prompt: How does a switch learn where a device is?
+          options: [An admin types it in, From the MAC address of messages arriving on each port, It asks the router]
+          answer: 1
+          explain: It reads the source MAC of every message and notes the port.
+        - id: switch-unknown
+          type: predict
+          prompt: A message arrives for a MAC the switch has never seen. What does it do?
+          options: [Drops it, Sends it out of every other port, Sends it back]
+          answer: 1
+          explain: It floods it; the owner will answer and then the switch learns its port.
+        - id: switch-vs-router
+          type: mcq
+          prompt: Which job belongs to a switch?
+          options: [Joining two different networks, Delivering messages between devices on the same network, Giving out IP addresses]
+          answer: 1
+          explain: Switches connect one network; routers join networks.
+      net_lab:
+        intro: "PC3 can't reach anyone. Find the problem on the switch, fix it, then look at what the switch has learned."
+        start: sw1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 12, y: 70, ip: 192.168.1.10/24}
+            - {id: pc2, kind: pc, name: PC2, x: 38, y: 82, ip: 192.168.1.20/24}
+            - {id: pc3, kind: pc, name: PC3, x: 64, y: 82, ip: 192.168.1.30/24}
+            - {id: pc4, kind: laptop, name: Laptop, os: linux, x: 88, y: 70, ip: 192.168.1.40/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30, ports: [{name: fa0/3, up: false}]}
+          links: ["pc1 sw1:fa0/1", "pc2 sw1:fa0/2", "pc3 sw1:fa0/3", "pc4 sw1:fa0/4"]
+        goals:
+          - {text: "PC3 can ping PC1", ping: {from: pc3, to: 192.168.1.10}}
+          - {text: "PC3 can ping the laptop", ping: {from: pc3, to: 192.168.1.40}}
+        tryCommands:
+          sw1: ["enable", "show ip interface brief", "configure terminal", "interface fa0/3", "no shutdown", "end", "show mac address-table"]
+          pc3: ["ping 192.168.1.10", "arp -a"]
+        solution:
+          - {dev: sw1, cmd: "en"}
+          - {dev: sw1, cmd: "configure terminal"}
+          - {dev: sw1, cmd: "interface FastEthernet0/3"}
+          - {dev: sw1, cmd: "no shutdown"}
+
+  - slug: routers
+    title: "Routers: joining networks"
+    summary: A router reads the destination address and picks the next hop from its routing table.
+    minutes: 14
+    body:
+      objectives:
+        - Read a routing table (connected and static routes)
+        - Explain why both directions need a route
+        - Configure an interface and a static route on a router
+      intro: >-
+        A router joins networks. For every message it looks at the destination address and checks
+        its routing table: a list of networks it can reach and which way to send for each. It
+        knows the networks plugged straight into it. For networks further away, someone adds a
+        route ("to reach 172.16.0.0, send to the next router") or the routers learn them.
+      intro_eng: >-
+        A router forwards IP packets by longest-prefix match on its routing table, built from
+        connected interfaces, static routes and dynamic protocols (OSPF, BGP). Each hop decrements
+        the TTL. Return traffic needs its own route back: routing is decided independently in each
+        direction at every hop.
+      scenes:
+        - engine: net
+          title: How does a router choose the way?
+          track: [Two networks, Connected routes, Further away, The path]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+              - {id: r1, kind: router, name: R1, x: 33, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 10.0.0.1/30}], routes: [{net: 172.16.0.0/24, via: 10.0.0.2}]}
+              - {id: r2, kind: router, name: R2, x: 63, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30}, {name: g0/1, ip: 172.16.0.1/24}], routes: [{net: 0.0.0.0/0, via: 10.0.0.1}]}
+              - {id: srv, kind: server, name: Server, x: 90, y: 55, ip: 172.16.0.10/24, gw: 172.16.0.1, services: [80, 22]}
+            links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 srv"]
+          steps:
+            - {at: 0, show: [pc1, r1], notes: {r1: "C 192.168.1.0/24 · C 10.0.0.0/30"}, caption: "R1 knows the networks plugged into it: these are its connected routes (C)."}
+            - {at: 1, show: [r2], caption: "R2 is next door on the small 10.0.0.0/30 link between the routers."}
+            - {at: 2, show: [srv], notes: {r1: "S 172.16.0.0/24 via 10.0.0.2"}, caption: "The server's network is behind R2. An admin gave R1 a static route (S): 'for 172.16.0.0/24, send to 10.0.0.2'."}
+            - {at: 3, trace: {from: pc1, to: 172.16.0.10}, caption: "The path: PC1's gateway R1, then R2, then the server. R2's default route sends the replies back."}
+      try_scene:
+        engine: net
+        title: Which routes does the trip need?
+        track: [Three networks, Ping the server]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: r1, kind: router, name: R1, x: 33, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 10.0.0.1/30}], routes: [{net: 172.16.0.0/24, via: 10.0.0.2}]}
+            - {id: r2, kind: router, name: R2, x: 63, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30}, {name: g0/1, ip: 172.16.0.1/24}], routes: [{net: 0.0.0.0/0, via: 10.0.0.1}]}
+            - {id: srv, kind: server, name: Server, x: 90, y: 55, ip: 172.16.0.10/24, gw: 172.16.0.1}
+          links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 srv"]
+        switches:
+          - {id: there, label: "R1's route to 172.16.0.0/24", label_on: "ON · via 10.0.0.2", label_off: "OFF · removed", track: 1, if_off: [{dev: r1, routes: []}]}
+          - {id: back, label: "R2's default route", label_on: "ON · back via 10.0.0.1", label_off: "OFF · removed", track: 1, if_off: [{dev: r2, routes: []}]}
+        steps:
+          - {at: 0, caption: "PC1 is about to ping the server two routers away. Remove R1's route, or R2's way back."}
+          - {at: 1, ping: {from: pc1, to: 172.16.0.10}, caption: "Without R1's route, R1 answers 'destination net unreachable'. Without R2's, the ping arrives but the reply is lost: R2 doesn't know where 192.168.1.0 is."}
+      points:
+        - {title: Connected routes come free, text: "A router knows every network plugged straight into it.", eng: "Interfaces with an address and up state add C (connected) routes.", step: 0}
+        - {title: Static routes are added by hand, text: "'To reach this network, send to that router.'", eng: "ip route <network> <mask> <next-hop>; longest prefix wins.", step: 2}
+        - {title: The default route catches the rest, text: "'Anything I don't know, send there.' Usually towards the internet.", eng: "0.0.0.0/0: the gateway of last resort.", step: 3}
+        - {title: Both ways, text: "Replies are routed separately, so the way back needs routes too.", eng: "Routing is per-direction; asymmetric gaps drop return traffic."}
+      words:
+        - [Routing table, "A router's list of networks it can reach and where to send for each."]
+        - [Static route, A route an admin types in by hand.]
+        - [Default route, "0.0.0.0/0: where to send anything not in the table."]
+        - [Next hop, The next router a message is sent to.]
+      checks:
+        - id: router-reads
+          type: mcq
+          prompt: What does a router look at to choose where to send a packet?
+          options: [The source MAC, The destination IP address and its routing table, The size of the packet]
+          answer: 1
+          explain: Destination IP, matched against the routing table.
+        - id: no-route-back
+          type: predict
+          prompt: R1 has a route to the server's network, but R2 has no route back. PC1 pings the server. What happens?
+          options: [It works, The ping arrives but the reply is lost, R1 refuses to send]
+          answer: 1
+          explain: Each direction is routed on its own. The reply needs a route back.
+        - id: default-route
+          type: mcq
+          prompt: What does a default route (0.0.0.0/0) do?
+          options: [Blocks unknown traffic, Sends anything not in the table to one next hop, Resets the router]
+          answer: 1
+          explain: It's the catch-all route, usually towards the internet.
+      net_lab:
+        intro: "R1's link to R2 has no address yet, and R1 doesn't know where the server's network is. Configure R1 so PC1 reaches the server."
+        start: r1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 8, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: r1, kind: router, name: R1, x: 33, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1}]}
+            - {id: r2, kind: router, name: R2, x: 63, y: 55, ports: [{name: g0/0, ip: 10.0.0.2/30}, {name: g0/1, ip: 172.16.0.1/24}], routes: [{net: 0.0.0.0/0, via: 10.0.0.1}]}
+            - {id: srv, kind: server, name: Server, x: 90, y: 55, ip: 172.16.0.10/24, gw: 172.16.0.1, services: [80]}
+          links: ["pc1 r1:g0/0", "r1:g0/1 r2:g0/0", "r2:g0/1 srv"]
+        goals:
+          - {text: "R1 can ping R2 (10.0.0.2)", ping: {from: r1, to: 10.0.0.2}}
+          - {text: "PC1 can ping the server (172.16.0.10)", ping: {from: pc1, to: 172.16.0.10}}
+          - {text: "PC1 can open the server's web page (port 80)", tcp: {from: pc1, to: 172.16.0.10, port: 80}}
+        tryCommands:
+          r1: ["enable", "show ip route", "configure terminal", "interface g0/1", "ip address 10.0.0.1 255.255.255.252", "no shutdown", "exit", "ip route 172.16.0.0 255.255.255.0 10.0.0.2", "end", "show ip route"]
+          pc1: ["tracert 172.16.0.10", "curl http://172.16.0.10"]
+        solution:
+          - {dev: r1, cmd: "enable"}
+          - {dev: r1, cmd: "conf t"}
+          - {dev: r1, cmd: "interface g0/1"}
+          - {dev: r1, cmd: "ip address 10.0.0.1 255.255.255.252"}
+          - {dev: r1, cmd: "no shutdown"}
+          - {dev: r1, cmd: "exit"}
+          - {dev: r1, cmd: "ip route 172.16.0.0 255.255.255.0 10.0.0.2"}
+
+  - slug: vlans
+    title: "VLANs: several networks on one switch"
+    summary: VLANs split one switch into separate networks; trunks carry them between switches.
+    minutes: 14
+    body:
+      objectives:
+        - Explain why companies separate staff and guest traffic
+        - Put a switch port in a VLAN
+        - Join two switches with a trunk
+      intro: >-
+        A VLAN splits one switch into several separate networks. Ports in VLAN 10 (staff) only talk
+        to other VLAN 10 ports; ports in VLAN 20 (guests) only to VLAN 20. It's as if you had two
+        switches in one box. To carry several VLANs between two switches, you use one special
+        link called a trunk.
+      intro_eng: >-
+        VLANs create separate layer-2 broadcast domains on shared switches. Access ports belong to
+        one VLAN; trunk ports carry many VLANs using 802.1Q tags. Traffic between VLANs must be
+        routed (a router or layer-3 switch), which is where security policy is applied.
+      scenes:
+        - engine: net
+          title: How can one switch be two networks?
+          track: [Staff, Guests, Staff to staff, Guest to staff]
+          net:
+            devices:
+              - {id: s1, kind: pc, name: Staff1, x: 12, y: 30, ip: 10.0.0.11/24}
+              - {id: s2, kind: pc, name: Staff2, x: 88, y: 30, ip: 10.0.0.12/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 50, vlans: {fa0/1: 10, fa0/2: 10, fa0/3: 20, fa0/4: 20}}
+              - {id: g1, kind: laptop, name: Guest1, x: 12, y: 80, ip: 10.0.0.21/24}
+              - {id: g2, kind: laptop, name: Guest2, x: 88, y: 80, ip: 10.0.0.22/24}
+            links: ["s1 sw1:fa0/1", "s2 sw1:fa0/2", "g1 sw1:fa0/3", "g2 sw1:fa0/4"]
+          steps:
+            - {at: 0, show: [sw1, s1, s2], notes: {s1: "VLAN 10", s2: "VLAN 10"}, caption: "The staff PCs are on ports in VLAN 10."}
+            - {at: 1, show: [g1, g2], notes: {g1: "VLAN 20", g2: "VLAN 20"}, caption: "The guest laptops are on ports in VLAN 20. Same switch, same kind of addresses."}
+            - {at: 2, ping: {from: s1, to: 10.0.0.12}, caption: "Staff1 reaches Staff2: both in VLAN 10."}
+            - {at: 3, ping: {from: g1, to: 10.0.0.11}, caption: "Guest1 can't reach Staff1. To the switch they're on different networks, so guests can't see staff machines."}
+      try_scene:
+        engine: net
+        title: What if a guest port is in the wrong VLAN?
+        track: [The switch, Guest to staff]
+        net:
+          devices:
+            - {id: s1, kind: pc, name: Staff1, x: 12, y: 30, ip: 10.0.0.11/24}
+            - {id: s2, kind: pc, name: Staff2, x: 88, y: 30, ip: 10.0.0.12/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 50, vlans: {fa0/1: 10, fa0/2: 10, fa0/3: 20, fa0/4: 20}}
+            - {id: g1, kind: laptop, name: Guest1, x: 12, y: 80, ip: 10.0.0.21/24}
+            - {id: g2, kind: laptop, name: Guest2, x: 88, y: 80, ip: 10.0.0.22/24}
+          links: ["s1 sw1:fa0/1", "s2 sw1:fa0/2", "g1 sw1:fa0/3", "g2 sw1:fa0/4"]
+        switches:
+          - {id: guestvlan, label: "Guest1's port", label_on: "ON · VLAN 20 (guests)", label_off: "OFF · VLAN 10 by mistake", track: 1, if_off: [{dev: sw1, port: fa0/3, vlan: 10}]}
+        steps:
+          - {at: 0, caption: "Guest1 is about to try to reach a staff PC. Below, put its port in VLAN 10 by mistake."}
+          - {at: 1, ping: {from: g1, to: 10.0.0.11}, caption: "In VLAN 20 the guest is kept out. One wrong VLAN number and a visitor's laptop is on the staff network."}
+      points:
+        - {title: One switch, many networks, text: "Each VLAN is its own network, even on the same switch.", eng: "Separate broadcast domains; frames never cross VLANs at layer 2.", step: 0}
+        - {title: Keeps groups apart, text: "Staff, guests, cameras and phones each get their own VLAN.", eng: "Segmentation limits broadcast scope and lateral movement.", step: 3}
+        - {title: Trunks carry them all, text: "A trunk between switches carries every VLAN over one cable, with a tag on each message.", eng: "802.1Q tagging on trunk ports."}
+        - {title: Crossing needs a router, text: "Traffic between VLANs goes through a router, where rules decide what's allowed.", eng: "Inter-VLAN routing via router or layer-3 switch."}
+      words:
+        - [VLAN, A separate network created inside a switch.]
+        - [Access port, A switch port in exactly one VLAN.]
+        - [Trunk, A link that carries many VLANs between switches.]
+        - [802.1Q, The standard that tags messages with their VLAN number on trunks.]
+      checks:
+        - id: vlan-why
+          type: mcq
+          prompt: Why put guests in their own VLAN?
+          options: [So their Wi-Fi is faster, So they can't reach staff machines, So they get free internet]
+          answer: 1
+          explain: A separate VLAN keeps guest devices away from internal systems.
+        - id: trunk
+          type: mcq
+          prompt: Two switches both have VLAN 10 and VLAN 20. How are they joined?
+          options: [Two separate cables, no settings, One trunk link that carries both VLANs, They can't be joined]
+          answer: 1
+          explain: A trunk carries every VLAN, tagged, over one cable.
+        - id: vlan-cross
+          type: predict
+          prompt: A PC in VLAN 10 pings a PC in VLAN 20 on the same switch, with no router. What happens?
+          options: [It works, It fails, The switch asks the admin]
+          answer: 1
+          explain: Different VLANs are different networks. Crossing them needs a router.
+      net_lab:
+        intro: "Staff2 moved to the second floor. Put its port in VLAN 10, and make the link between the switches a trunk so VLAN 10 reaches both floors."
+        start: sw2
+        net:
+          devices:
+            - {id: s1, kind: pc, name: Staff1, x: 10, y: 28, ip: 10.10.10.11/24}
+            - {id: g1, kind: laptop, name: Guest1, x: 10, y: 78, ip: 10.10.10.21/24}
+            - {id: sw1, kind: switch, name: Floor1, x: 35, y: 52, vlans: {fa0/1: 10, fa0/2: 20}, trunks: []}
+            - {id: sw2, kind: switch, name: Floor2, x: 65, y: 52}
+            - {id: s2, kind: pc, name: Staff2, os: linux, x: 90, y: 28, ip: 10.10.10.12/24}
+          links: ["s1 sw1:fa0/1", "g1 sw1:fa0/2", "sw1:fa0/8 sw2:fa0/8", "s2 sw2:fa0/1"]
+        goals:
+          - {text: "Staff2's port (Floor2 fa0/1) is in VLAN 10", vlan: {dev: sw2, port: fa0/1, is: 10}}
+          - {text: "Staff1 can ping Staff2 across the floors", ping: {from: s1, to: 10.10.10.12}}
+          - {text: "Guest1 still can't reach Staff2", ping: {from: g1, to: 10.10.10.12, ok: false}}
+        tryCommands:
+          sw2: ["enable", "show vlan brief", "configure terminal", "vlan 10", "name STAFF", "exit", "interface fa0/1", "switchport access vlan 10", "exit", "interface fa0/8", "switchport mode trunk", "end"]
+          sw1: ["enable", "show vlan brief", "configure terminal", "interface fa0/8", "switchport mode trunk", "end"]
+          s1: ["ping 10.10.10.12"]
+        solution:
+          - {dev: sw2, cmd: "enable"}
+          - {dev: sw2, cmd: "configure terminal"}
+          - {dev: sw2, cmd: "vlan 10"}
+          - {dev: sw2, cmd: "name STAFF"}
+          - {dev: sw2, cmd: "exit"}
+          - {dev: sw2, cmd: "interface fa0/1"}
+          - {dev: sw2, cmd: "switchport mode access"}
+          - {dev: sw2, cmd: "switchport access vlan 10"}
+          - {dev: sw2, cmd: "exit"}
+          - {dev: sw2, cmd: "interface fa0/8"}
+          - {dev: sw2, cmd: "switchport mode trunk"}
+          - {dev: sw1, cmd: "enable"}
+          - {dev: sw1, cmd: "conf t"}
+          - {dev: sw1, cmd: "int fa0/8"}
+          - {dev: sw1, cmd: "switchport mode trunk"}

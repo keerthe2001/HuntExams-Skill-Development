@@ -1,0 +1,424 @@
+number: 3
+slug: net-services
+title: Network services
+summary: DHCP hands out addresses, DNS turns names into addresses, ports pick the program, NAT shares the internet.
+hours: 3
+topics:
+  - slug: dhcp
+    title: "DHCP: getting an address automatically"
+    summary: Discover, Offer, Request, Acknowledge. Four messages and a device is ready to go.
+    minutes: 12
+    body:
+      objectives:
+        - Name the four DHCP messages in order
+        - Explain what a 169.254.x.x address means
+        - Turn on a DHCP server on a router and renew a lease
+      intro: >-
+        Typing addresses into every device by hand is slow and causes mistakes. DHCP does it
+        for you: a new device shouts "I need an address!", the DHCP server (often the router)
+        offers one, the device asks for it, and the server confirms. The device also learns its
+        gateway and DNS server. If nobody answers, Windows gives itself a 169.254.x.x address
+        that can't reach anything useful.
+      intro_eng: >-
+        DHCP (UDP 67/68) leases configuration from a pool: DISCOVER (broadcast), OFFER, REQUEST,
+        ACK. Options include the default router (option 3) and DNS servers (option 6). DHCP is a
+        broadcast protocol, so it doesn't cross routers without a relay (ip helper-address).
+        Windows falls back to APIPA (169.254.0.0/16) when no server answers.
+      scenes:
+        - engine: net
+          title: How does a new laptop get an address?
+          track: [No address, Discover and offer, Ready, Test]
+          net:
+            devices:
+              - {id: lap, kind: laptop, name: Laptop, x: 12, y: 60, ip: dhcp}
+              - {id: sw1, kind: switch, name: Switch, x: 45, y: 35}
+              - {id: r1, kind: router, name: Router, x: 82, y: 60, ports: [{name: g0/0, ip: 192.168.1.1/24}], dhcp: {network: 192.168.1.0/24, gateway: 192.168.1.1, dns: 8.8.8.8}}
+            links: ["lap sw1", "sw1 r1:g0/0"]
+          steps:
+            - {at: 0, show: [lap, sw1, r1], notes: {lap: "no address yet", r1: "DHCP pool 192.168.1.0/24"}, caption: "A laptop joins the network with no address. The router runs a DHCP server."}
+            - {at: 1, dhcp: lap, caption: "Discover ('anyone?'), Offer ('take .100'), Request ('yes please'), Acknowledge ('it's yours')."}
+            - {at: 2, notes: {lap: "192.168.1.100 · gw .1 · DNS 8.8.8.8"}, caption: "The laptop now has an address, a gateway and a DNS server, without anyone typing anything."}
+            - {at: 3, ping: {from: lap, to: 192.168.1.1}, caption: "It can reach its gateway straight away."}
+      try_scene:
+        engine: net
+        title: What if there's no DHCP server?
+        track: [The network, Ask for an address, Test]
+        net:
+          devices:
+            - {id: lap, kind: laptop, name: Laptop, x: 12, y: 60, ip: dhcp}
+            - {id: sw1, kind: switch, name: Switch, x: 45, y: 35}
+            - {id: r1, kind: router, name: Router, x: 82, y: 60, ports: [{name: g0/0, ip: 192.168.1.1/24}], dhcp: {network: 192.168.1.0/24, gateway: 192.168.1.1, dns: 8.8.8.8}}
+          links: ["lap sw1", "sw1 r1:g0/0"]
+        switches:
+          - {id: server, label: "DHCP server on the router", label_on: "ON · handing out 192.168.1.x", label_off: "OFF · nobody answers", track: 1, if_off: [{dev: r1, dhcp: null}]}
+        steps:
+          - {at: 0, caption: "A laptop set to 'automatic' joins. Below, turn the router's DHCP server off."}
+          - {at: 1, dhcp: lap, caption: "With a server, the laptop gets 192.168.1.100. Without one, Windows picks 169.254.x.x by itself."}
+          - {at: 2, ping: {from: lap, to: 192.168.1.1}, caption: "A 169.254 address can't reach the gateway. If you see one, the problem is DHCP."}
+      points:
+        - {title: Four messages, text: "Discover, Offer, Request, Acknowledge: remember DORA.", eng: "DHCPDISCOVER, DHCPOFFER, DHCPREQUEST, DHCPACK.", step: 1}
+        - {title: More than an address, text: "DHCP also gives the mask, gateway and DNS server.", eng: "Options 1 (mask), 3 (router), 6 (DNS), plus lease time.", step: 2}
+        - {title: 169.254 means 'no DHCP', text: "Windows uses 169.254.x.x when no server answered.", eng: "APIPA / link-local; only reaches other link-local hosts."}
+        - {title: Stays on its network, text: "DHCP shouts to its own network only. Other networks need their own server or a relay.", eng: "Broadcasts don't cross routers; use a DHCP relay."}
+      words:
+        - [DHCP, Hands out IP addresses (and gateway and DNS) automatically.]
+        - [Lease, An address lent by DHCP for a while.]
+        - [DORA, "Discover, Offer, Request, Acknowledge: the four DHCP messages."]
+        - [APIPA, "The 169.254.x.x address Windows picks when DHCP fails."]
+      checks:
+        - id: dora
+          type: order
+          prompt: Put the DHCP messages in order.
+          items: [Discover, Offer, Request, Acknowledge]
+          explain: The client discovers, the server offers, the client requests, the server acknowledges.
+        - id: apipa
+          type: mcq
+          prompt: "ipconfig shows 169.254.17.42. What does that tell you?"
+          options: [Everything is fine, The PC couldn't get an address from DHCP, The PC is on the internet]
+          answer: 1
+          explain: Windows picks 169.254.x.x itself when no DHCP server answers.
+        - id: dhcp-gives
+          type: multi
+          prompt: What can a DHCP server give a device? Pick all that apply.
+          options: [An IP address and mask, The default gateway, A DNS server, A faster Wi-Fi card]
+          answer: [0, 1, 2]
+          explain: Address, mask, gateway and DNS all come with the lease.
+      net_lab:
+        intro: "Nobody gets an address on this network. Turn on a DHCP server on the router, then have both computers ask again."
+        start: r1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC, x: 12, y: 30, ip: dhcp}
+            - {id: lap, kind: laptop, name: Laptop, os: linux, x: 12, y: 80, ip: dhcp}
+            - {id: sw1, kind: switch, name: Switch, x: 45, y: 55}
+            - {id: r1, kind: router, name: Router, x: 82, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}]}
+          links: ["pc1 sw1", "lap sw1", "sw1 r1:g0/0"]
+        goals:
+          - {text: "The PC has an address in 192.168.1.0/24", ip: {dev: pc1, in: 192.168.1.0/24}}
+          - {text: "The laptop has an address in 192.168.1.0/24", ip: {dev: lap, in: 192.168.1.0/24}}
+          - {text: "The PC's gateway is 192.168.1.1", gateway: {dev: pc1, is: 192.168.1.1}}
+          - {text: "The laptop can ping the router", ping: {from: lap, to: 192.168.1.1}}
+        tryCommands:
+          r1: ["enable", "configure terminal", "ip dhcp pool LAN", "network 192.168.1.0 255.255.255.0", "default-router 192.168.1.1", "dns-server 8.8.8.8", "end", "show ip dhcp binding"]
+          pc1: ["ipconfig", "ipconfig /renew", "ipconfig /all"]
+          lap: ["ip a", "sudo dhclient eth0", "ip route"]
+        solution:
+          - {dev: r1, cmd: "enable"}
+          - {dev: r1, cmd: "configure terminal"}
+          - {dev: r1, cmd: "ip dhcp pool LAN"}
+          - {dev: r1, cmd: "network 192.168.1.0 255.255.255.0"}
+          - {dev: r1, cmd: "default-router 192.168.1.1"}
+          - {dev: r1, cmd: "dns-server 8.8.8.8"}
+          - {dev: pc1, cmd: "ipconfig /renew"}
+          - {dev: lap, cmd: "sudo dhclient eth0"}
+
+  - slug: dns
+    title: "DNS: turning names into addresses"
+    summary: People use names; networks use addresses. DNS looks the address up for you.
+    minutes: 12
+    body:
+      objectives:
+        - Explain what DNS does and where a PC's DNS server is set
+        - Use nslookup, dig and ping with names
+        - Tell a DNS problem from a connection problem
+      intro: >-
+        You type example.com, but the network only understands addresses like 93.184.216.34.
+        DNS is the internet's phone book: your device asks its DNS server "what's the address of
+        example.com?" and gets the answer back. A company DNS server knows internal names like
+        files.office.lan and asks a public DNS server for everything else.
+      intro_eng: >-
+        DNS resolves names to records (A for IPv4) over UDP/TCP 53. Clients send queries to a
+        configured resolver; a company resolver answers its own zones authoritatively and
+        forwards other queries upstream. NXDOMAIN means the name doesn't exist; a timeout means
+        the server couldn't be reached.
+      scenes:
+        - engine: net
+          title: How does a name become an address?
+          track: [The office, An internal name, A public name, Use it]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.53}
+              - {id: sw1, kind: switch, name: Switch, x: 32, y: 55}
+              - {id: dns, kind: server, name: DNS-Server, x: 32, y: 88, ip: 192.168.10.53/24, gw: 192.168.10.1, dns: 8.8.8.8, records: {files.office.lan: 192.168.10.20}}
+              - {id: r1, kind: router, name: Router, x: 60, y: 55, ports: [{name: g0/0, ip: 192.168.10.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+              - {id: inet, kind: internet, name: Internet, x: 88, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+            links: ["pc1 sw1", "dns sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+          steps:
+            - {at: 0, show: [pc1, sw1, dns], notes: {pc1: "DNS server 192.168.10.53"}, caption: "PC1's settings say: ask 192.168.10.53 for names. That's the office DNS server."}
+            - {at: 1, dns: {from: pc1, name: files.office.lan}, notes: {dns: "files.office.lan = 192.168.10.20"}, caption: "'What's files.office.lan?' The office server knows its own names and answers at once."}
+            - {at: 2, show: [r1, inet], dns: {from: pc1, name: example.com}, caption: "'What's example.com?' The office server doesn't know, so it asks a public DNS server (8.8.8.8) and passes the answer back."}
+            - {at: 3, ping: {from: pc1, to: example.com}, caption: "Now PC1 can use the name: ping example.com goes to 93.184.216.34."}
+      try_scene:
+        engine: net
+        title: What breaks when DNS breaks?
+        track: [The office, Look up a name, Use the address]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.53}
+            - {id: sw1, kind: switch, name: Switch, x: 32, y: 55}
+            - {id: dns, kind: server, name: DNS-Server, x: 32, y: 88, ip: 192.168.10.53/24, gw: 192.168.10.1, dns: 8.8.8.8, records: {files.office.lan: 192.168.10.20}}
+            - {id: files, kind: server, name: FileServer, x: 60, y: 88, ip: 192.168.10.20/24, gw: 192.168.10.1, services: [445]}
+            - {id: r1, kind: router, name: Router, x: 60, y: 30, ports: [{name: g0/0, ip: 192.168.10.1/24}]}
+          links: ["pc1 sw1", "dns sw1", "files sw1", "sw1 r1:g0/0"]
+        switches:
+          - {id: setting, label: "PC1's DNS server setting", label_on: "ON · 192.168.10.53", label_off: "OFF · empty", track: 1, if_off: [{dev: pc1, dns: null}]}
+          - {id: record, label: "Record for files.office.lan", label_on: "ON · 192.168.10.20", label_off: "OFF · deleted", track: 1, if_off: [{dev: dns, records: {}}]}
+        steps:
+          - {at: 0, caption: "PC1 wants files.office.lan. Below, remove PC1's DNS setting or the server's record."}
+          - {at: 1, dns: {from: pc1, name: files.office.lan}, caption: "With no DNS server set, PC1 can't ask anyone. With the record gone, the answer is 'no such name' (NXDOMAIN)."}
+          - {at: 2, ping: {from: pc1, to: 192.168.10.20}, caption: "But the file server is still there: by address it always works. Names failing but addresses working means a DNS problem."}
+      points:
+        - {title: Names for people, text: "DNS turns names like example.com into addresses.", eng: "A records map names to IPv4 addresses.", step: 1}
+        - {title: Set on every device, text: "Each device has a DNS server address in its settings (often from DHCP).", eng: "Windows: ipconfig /all. Linux: /etc/resolv.conf.", step: 0}
+        - {title: Forwarding, text: "A company DNS server answers its own names and asks a public one for the rest.", eng: "Recursive resolution via forwarders.", step: 2}
+        - {title: The classic test, text: "Address works but name doesn't? It's DNS.", eng: "Isolate layer: ping by IP, then nslookup the name."}
+      words:
+        - [DNS, Turns names like example.com into IP addresses.]
+        - [DNS server, The server a device asks for name lookups.]
+        - [nslookup, A command that asks DNS for a name's address.]
+        - [NXDOMAIN, "DNS's answer for 'that name doesn't exist'."]
+      checks:
+        - id: dns-does
+          type: mcq
+          prompt: What does DNS do?
+          options: [Gives out IP addresses, Turns names into IP addresses, Encrypts web pages]
+          answer: 1
+          explain: DHCP gives addresses; DNS turns names into addresses.
+        - id: dns-or-not
+          type: predict
+          prompt: "ping 93.184.216.34 works, but ping example.com says it can't find the host. Where's the problem?"
+          options: [The cable, DNS, The website is down]
+          answer: 1
+          explain: The connection works by address, so only the name lookup is failing.
+        - id: forward
+          type: mcq
+          prompt: The office DNS server doesn't have a record for example.com. What does it do?
+          options: [Says the name doesn't exist, Asks a public DNS server and passes on the answer, Blocks the request]
+          answer: 1
+          explain: It forwards the question upstream for names outside its own zone.
+      net_lab:
+        intro: "The PC points at a DNS server that doesn't exist, and the laptop has none. Point both at the office DNS server (192.168.10.53)."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 35, ip: 192.168.10.11/24, gw: 192.168.10.1, dns: 192.168.10.99}
+            - {id: lap, kind: laptop, name: Laptop, os: linux, x: 10, y: 82, ip: 192.168.10.12/24, gw: 192.168.10.1}
+            - {id: sw1, kind: switch, name: Switch, x: 35, y: 58}
+            - {id: dns, kind: server, name: DNS-Server, x: 35, y: 92, ip: 192.168.10.53/24, gw: 192.168.10.1, dns: 8.8.8.8, records: {files.office.lan: 192.168.10.20}}
+            - {id: files, kind: server, name: FileServer, x: 35, y: 22, ip: 192.168.10.20/24, gw: 192.168.10.1, services: [445, 80]}
+            - {id: r1, kind: router, name: Router, x: 62, y: 58, ports: [{name: g0/0, ip: 192.168.10.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 88, y: 58, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["pc1 sw1", "lap sw1", "dns sw1", "files sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+        goals:
+          - {text: "PC1 can look up files.office.lan", dns: {from: pc1, name: files.office.lan}}
+          - {text: "The laptop can look up example.com", dns: {from: lap, name: example.com}}
+          - {text: "The laptop can open http://files.office.lan", tcp: {from: lap, to: files.office.lan, port: 80}}
+        tryCommands:
+          pc1: ["ipconfig /all", "nslookup files.office.lan", "netsh interface ip set dns \"Ethernet\" static 192.168.10.53", "ping files.office.lan"]
+          lap: ["cat /etc/resolv.conf", "echo 'nameserver 192.168.10.53' | sudo tee /etc/resolv.conf", "dig example.com", "curl http://files.office.lan"]
+        solution:
+          - {dev: pc1, cmd: "netsh interface ip set dns \"Ethernet\" static 192.168.10.53"}
+          - {dev: lap, cmd: "echo 'nameserver 192.168.10.53' | sudo tee /etc/resolv.conf"}
+
+  - slug: ports-tcp-udp
+    title: "Ports, TCP and UDP"
+    summary: The address finds the machine; the port finds the program. TCP checks delivery, UDP is quick.
+    minutes: 12
+    body:
+      objectives:
+        - Name common ports (22, 53, 80, 443)
+        - Explain open, refused and timed out
+        - Start a service and test a port with telnet, nc or curl
+      intro: >-
+        One server can run many programs: a website, remote login, a database. The IP address
+        finds the machine; the port number picks the program. Web pages use port 80 (or 443 for
+        HTTPS), SSH uses 22, DNS uses 53. TCP sets up a connection and checks every piece arrives;
+        UDP just sends, which is faster and fine for things like DNS and video calls.
+      intro_eng: >-
+        Transport-layer ports (0-65535) identify services. TCP opens connections with a
+        three-way handshake (SYN, SYN-ACK, ACK) and guarantees ordered delivery; a closed port
+        answers with RST ("connection refused"), while a firewall usually drops silently
+        ("timed out"). UDP is connectionless and has no handshake.
+      scenes:
+        - engine: net
+          title: Which program answers?
+          track: [The server, Web on 80, HTTPS on 443, Telnet on 23]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 15, y: 55, ip: 192.168.1.10/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+              - {id: srv, kind: server, name: WebServer, x: 85, y: 55, ip: 192.168.1.80/24, services: [22, 80, 443]}
+            links: ["pc1 sw1", "srv sw1"]
+          steps:
+            - {at: 0, show: [pc1, sw1, srv], notes: {srv: "listening on 22 · 80 · 443"}, caption: "The server runs three programs: SSH on port 22, a website on 80 and 443."}
+            - {at: 1, tcp: {from: pc1, to: 192.168.1.80, port: 80}, caption: "PC1 connects to port 80. TCP says hello (SYN), the server answers, and the connection opens."}
+            - {at: 2, tcp: {from: pc1, to: 192.168.1.80, port: 443}, caption: "Port 443 is open too: that's HTTPS, the encrypted website."}
+            - {at: 3, tcp: {from: pc1, to: 192.168.1.80, port: 23}, caption: "Nothing listens on 23 (telnet). The server replies 'refused' straight away: the machine is there, the program isn't."}
+      try_scene:
+        engine: net
+        title: Is it the machine or the program?
+        track: [The server, Connect to port 80, Ping]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 55, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: srv, kind: server, name: WebServer, x: 85, y: 55, ip: 192.168.1.80/24, services: [22, 80, 443]}
+          links: ["pc1 sw1", "srv sw1"]
+        switches:
+          - {id: web, label: "Web server program", label_on: "ON · running", label_off: "OFF · stopped", track: 1, if_off: [{dev: srv, services: [22]}]}
+        steps:
+          - {at: 0, caption: "PC1 will open the website. Below, stop the web server program."}
+          - {at: 1, tcp: {from: pc1, to: 192.168.1.80, port: 80}, caption: "With the program stopped, port 80 is refused."}
+          - {at: 2, ping: {from: pc1, to: 192.168.1.80}, caption: "But ping still works: the machine is fine. Ping tests the machine; a port test checks the program."}
+      points:
+        - {title: Address then port, text: "IP address = which machine. Port = which program on it.", eng: "A socket is IP + protocol + port.", step: 0}
+        - {title: Common ports, text: "22 SSH, 23 Telnet, 53 DNS, 80 HTTP, 443 HTTPS.", eng: "Well-known ports are 0-1023.", step: 1}
+        - {title: TCP checks, UDP hurries, text: "TCP confirms every piece arrives; UDP just sends.", eng: "TCP: handshake, ACKs, retransmission. UDP: no connection.", step: 1}
+        - {title: Refused vs timed out, text: "Refused = machine there, program not. Timed out = something blocked it on the way.", eng: "RST vs silent drop (often a firewall).", step: 3}
+      words:
+        - [Port, A number that picks which program on a machine gets a message.]
+        - [TCP, Connection-based delivery that checks everything arrives.]
+        - [UDP, Fast delivery with no connection and no checks.]
+        - [Connection refused, The machine answered but nothing listens on that port.]
+      checks:
+        - id: port-https
+          type: mcq
+          prompt: Which port does HTTPS use?
+          options: ["22", "53", "80", "443"]
+          answer: 3
+          explain: 443 is HTTPS; 80 is plain HTTP.
+        - id: refused
+          type: predict
+          prompt: telnet to a server's port 25 says "connection refused". What's true?
+          options: [The server is switched off, The server is up but nothing listens on 25, The cable is unplugged]
+          answer: 1
+          explain: Refused comes from the server itself, so it's up; the program isn't.
+        - id: udp-use
+          type: mcq
+          prompt: Which of these normally uses UDP?
+          options: [Downloading a file, A DNS lookup, Logging in with SSH]
+          answer: 1
+          explain: DNS lookups are tiny and quick, so UDP suits them.
+      net_lab:
+        intro: "The server only runs SSH. Start the web server on it, then check the website from the PC."
+        start: srv
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 55, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: srv, kind: server, name: WebServer, x: 85, y: 55, ip: 192.168.1.80/24, services: [22]}
+          links: ["pc1 sw1", "srv sw1"]
+        goals:
+          - {text: "The website answers on port 80", tcp: {from: pc1, to: 192.168.1.80, port: 80}}
+          - {text: "HTTPS answers on port 443", tcp: {from: pc1, to: 192.168.1.80, port: 443}}
+          - {text: "Telnet (port 23) stays closed", tcp: {from: pc1, to: 192.168.1.80, port: 23, ok: false}}
+        tryCommands:
+          srv: ["ss -tln", "sudo systemctl status nginx", "sudo systemctl start nginx", "ss -tln"]
+          pc1: ["telnet 192.168.1.80 80", "curl http://192.168.1.80", "telnet 192.168.1.80 23"]
+        solution:
+          - {dev: srv, cmd: "sudo systemctl start nginx"}
+
+  - slug: nat
+    title: "NAT: sharing one internet address"
+    summary: Private addresses can't travel the internet. The router swaps them for its public one.
+    minutes: 12
+    body:
+      objectives:
+        - Tell private addresses from public ones
+        - Explain what NAT changes on the way out and back
+        - Turn on NAT and a default route at the edge of a network
+      intro: >-
+        Home and office networks use private addresses like 192.168.x.x and 10.x.x.x. Millions of
+        networks reuse them, so the internet can't send anything back to them. NAT fixes this: as
+        traffic leaves, the router swaps the private address for its own public one and remembers
+        who asked. When the reply comes back, it swaps it back.
+      intro_eng: >-
+        RFC 1918 ranges (10/8, 172.16/12, 192.168/16) aren't routed on the internet. Source NAT /
+        PAT on the edge router rewrites inside source addresses (and ports) to the outside
+        interface address and keeps a translation table to reverse it for return traffic.
+      scenes:
+        - engine: net
+          title: How does a private address reach the internet?
+          track: [The home network, The edge, Going out, Coming back]
+          net:
+            devices:
+              - {id: lap, kind: laptop, name: Laptop, x: 10, y: 55, ip: 192.168.1.100/24, gw: 192.168.1.1, dns: 8.8.8.8}
+              - {id: sw1, kind: switch, name: Switch, x: 32, y: 30}
+              - {id: r1, kind: router, name: HomeRouter, x: 58, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+              - {id: inet, kind: internet, name: Internet, x: 88, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+            links: ["lap sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+          steps:
+            - {at: 0, show: [lap, sw1], notes: {lap: "192.168.1.100 (private)"}, caption: "The laptop has a private address. Thousands of homes use exactly the same one."}
+            - {at: 1, show: [r1, inet], notes: {r1: "inside .1 · outside 203.0.113.2 (public)"}, caption: "The home router has one private side and one public address from the internet provider."}
+            - {at: 2, tcp: {from: lap, to: example.com, port: 443}, notes: {r1: "192.168.1.100 → 203.0.113.2"}, caption: "On the way out, the router swaps the laptop's address for its public one and notes it down."}
+            - {at: 3, notes: {r1: "reply for 203.0.113.2 → 192.168.1.100"}, caption: "The website replies to 203.0.113.2. The router checks its notes and passes the reply to the laptop."}
+      try_scene:
+        engine: net
+        title: What if NAT is off?
+        track: [The home network, Visit a website]
+        net:
+          devices:
+            - {id: lap, kind: laptop, name: Laptop, x: 10, y: 55, ip: 192.168.1.100/24, gw: 192.168.1.1, dns: 8.8.8.8}
+            - {id: sw1, kind: switch, name: Switch, x: 32, y: 30}
+            - {id: r1, kind: router, name: HomeRouter, x: 58, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24, nat: inside}, {name: g0/1, ip: 203.0.113.2/30, nat: outside}], routes: [{net: 0.0.0.0/0, via: 203.0.113.1}]}
+            - {id: inet, kind: internet, name: Internet, x: 88, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["lap sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+        switches:
+          - {id: nat, label: "NAT on the router", label_on: "ON · swap to 203.0.113.2", label_off: "OFF · private address goes out as it is", track: 1, if_off: [{dev: r1, port: g0/1, nat: null}, {dev: r1, port: g0/0, nat: null}]}
+        steps:
+          - {at: 0, caption: "The laptop is about to ping example.com. Below, turn NAT off."}
+          - {at: 1, ping: {from: lap, to: 93.184.216.34}, caption: "With NAT the reply comes home. Without it, the ping reaches the website but the reply is addressed to 192.168.1.100, which the internet can't deliver."}
+      points:
+        - {title: Private ranges, text: "10.x.x.x, 172.16-31.x.x and 192.168.x.x are private: free to reuse, never on the internet.", eng: "RFC 1918.", step: 0}
+        - {title: Swap on the way out, text: "The router replaces the private source address with its public one.", eng: "Source NAT/PAT on the outside interface.", step: 2}
+        - {title: Swap back on return, text: "It remembers each conversation and sends replies to the right device.", eng: "Translation table keyed by address and port.", step: 3}
+        - {title: Many devices, one address, text: "A whole house or office can share one public address.", eng: "Port Address Translation multiplexes by source port."}
+      words:
+        - [NAT, The router swapping private addresses for its public one at the internet edge.]
+        - [Private address, "An address like 192.168.1.100 used inside networks, not on the internet."]
+        - [Public address, An address that's unique on the whole internet.]
+      checks:
+        - id: private
+          type: multi
+          prompt: Which of these are private addresses? Pick all that apply.
+          options: [192.168.0.10, 8.8.8.8, 10.20.30.40, 172.20.1.1]
+          answer: [0, 2, 3]
+          explain: 192.168/16, 10/8 and 172.16/12 are private. 8.8.8.8 is public.
+        - id: nat-why
+          type: mcq
+          prompt: Why does a home router need NAT?
+          options: [To make Wi-Fi faster, Because private addresses can't receive replies from the internet, To block viruses]
+          answer: 1
+          explain: Replies must go to a public address; NAT provides one and maps it back.
+        - id: nat-off
+          type: predict
+          prompt: NAT is off. The laptop (192.168.1.100) pings a website. What happens?
+          options: [It works normally, The request may arrive but the reply is lost, The router refuses to send]
+          answer: 1
+          explain: The website replies to a private address the internet can't route.
+      net_lab:
+        intro: "The router has no way to the internet yet: no default route and no NAT. Set up both so the laptop can reach example.com."
+        start: r1
+        net:
+          devices:
+            - {id: lap, kind: laptop, name: Laptop, x: 10, y: 55, ip: 192.168.1.100/24, gw: 192.168.1.1, dns: 8.8.8.8}
+            - {id: sw1, kind: switch, name: Switch, x: 32, y: 30}
+            - {id: r1, kind: router, name: HomeRouter, x: 58, y: 55, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 203.0.113.2/30}]}
+            - {id: inet, kind: internet, name: Internet, x: 88, y: 55, ports: [{name: isp, ip: 203.0.113.1/30}], hosts: {"93.184.216.34": {name: example.com, ports: [80, 443]}, "8.8.8.8": {name: dns.google, ports: [53]}}}
+          links: ["lap sw1", "sw1 r1:g0/0", "r1:g0/1 inet:isp"]
+        goals:
+          - {text: "The router can ping its provider (203.0.113.1)", ping: {from: r1, to: 203.0.113.1}}
+          - {text: "The laptop can look up example.com", dns: {from: lap, name: example.com}}
+          - {text: "The laptop can open https://example.com", tcp: {from: lap, to: example.com, port: 443}}
+        tryCommands:
+          r1: ["enable", "show ip route", "configure terminal", "ip route 0.0.0.0 0.0.0.0 203.0.113.1", "interface g0/0", "ip nat inside", "exit", "interface g0/1", "ip nat outside", "end"]
+          lap: ["ping example.com", "tracert 93.184.216.34", "curl https://example.com"]
+        solution:
+          - {dev: r1, cmd: "enable"}
+          - {dev: r1, cmd: "configure terminal"}
+          - {dev: r1, cmd: "ip route 0.0.0.0 0.0.0.0 203.0.113.1"}
+          - {dev: r1, cmd: "interface g0/0"}
+          - {dev: r1, cmd: "ip nat inside"}
+          - {dev: r1, cmd: "exit"}
+          - {dev: r1, cmd: "interface g0/1"}
+          - {dev: r1, cmd: "ip nat outside"}

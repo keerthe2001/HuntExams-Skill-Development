@@ -25,6 +25,8 @@ export type TopicBody = {
   checks: Question[]; lab?: string;
   /** The Try step's own hands-on scene (with switches). */
   try_scene?: Scene;
+  /** Networking course: a lab in the network simulator. */
+  net_lab?: import("@/net/NetLab").NetLabSpec;
 };
 
 export type TopicState = { status: "new" | "started" | "watched" | "practised"; checks_total: number;
@@ -36,7 +38,10 @@ export type Topic = {
   lab: { slug: string; title: string } | null; prev: string | null; next: string | null;
   outline: { slug: string; title: string }[];
   progress: (TopicState & { passed_ids: string[]; unlocked: boolean }) | null;
+  course?: { slug: string; title: string; main: boolean };
 };
+
+export type Course = { slug: string; title: string; summary: string; start: string | null; topics: number };
 
 export type Curriculum = {
   path: { slug: string; title: string; summary: string };

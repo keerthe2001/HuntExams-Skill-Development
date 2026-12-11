@@ -25,7 +25,7 @@ from app.models import (
     Topic,
 )
 
-ENGINES = {"flow", "tokens", "bars", "space", "slicer", "graph", "meter", "code"}
+ENGINES = {"flow", "tokens", "bars", "space", "slicer", "graph", "meter", "code", "net"}
 QUESTION_TYPES = {"predict", "mcq", "multi", "order", "fill", "debug", "tune"}
 AD_PLACEMENTS = ["homepage_banner", "roadmap_inline", "article_inline", "dashboard_banner"]
 
@@ -35,6 +35,7 @@ XP_RULES = {
     "check_retry": 5,
     "topic_practised": 20,
     "code_exercise_passed": 30,
+    "net_lab_passed": 30,
     "lab_completed": 40,
     "diagnostic_passed": 50,
     "mission_submitted": 50,
@@ -151,6 +152,8 @@ class TopicBody(_Open):
     lab: str | None = None
     # The Try step's own scene: a hands-on version with switches (See keeps the scenes above).
     try_scene: Scene | None = None
+    # Networking course: a hands-on lab in the network simulator (topology + goals).
+    net_lab: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _try_has_switches(self) -> "TopicBody":
@@ -301,6 +304,39 @@ def _load_many(paths: list[Path]) -> list[Any]:
     return out
 
 
+def course_roots(root: Path) -> list[Path]:
+    """The main course lives in ``root``; more courses in ``root/courses/<name>/path.yaml``."""
+    extra = sorted(p.parent for p in (root / "courses").glob("*/path.yaml"))
+    return [root, *extra]
+
+
+def load_all_trees(root: Path) -> list[dict[str, Any]]:
+    return [load_content_tree(r) for r in course_roots(root)]
+
+
+def check_all_trees(trees: list[dict[str, Any]]) -> list[str]:
+    """Problems in any course, plus topic, lab and course slugs that clash between courses."""
+    problems: list[str] = []
+    seen_topics: set[str] = set()
+    seen_labs: set[str] = set()
+    seen_courses: set[str] = set()
+    for tree in trees:
+        problems += [f"[{tree.get('slug')}] {p}" for p in check_content_tree(tree)]
+        if tree.get("slug") in seen_courses:
+            problems.append(f"duplicate course slug {tree.get('slug')}")
+        seen_courses.add(tree.get("slug"))
+        for lv in tree["levels"]:
+            for t in lv.get("topics", []):
+                if t["slug"] in seen_topics:
+                    problems.append(f"topic slug {t['slug']} is used by two courses")
+                seen_topics.add(t["slug"])
+        for lab in tree["labs"]:
+            if lab["slug"] in seen_labs:
+                problems.append(f"lab slug {lab['slug']} is used by two courses")
+            seen_labs.add(lab["slug"])
+    return problems
+
+
 def load_content_tree(root: Path) -> dict[str, Any]:
     tree = _load(root / "path.yaml")
     tree["levels"] = [_load(p) for p in sorted((root / "levels").glob("*.yaml"))]
@@ -384,23 +420,17 @@ def content_fingerprint(root: Path) -> str:
     return h.hexdigest()
 
 
-async def sync_content(
-    session: AsyncSession, root: Path, *, overwrite: bool, prune: bool = False
+async def _sync_tree(
+    session: AsyncSession,
+    tree: dict[str, Any],
+    overwrite: bool,
+    prune: bool,
+    keep_topics: set[str],
+    keep_labs: set[str],
 ) -> str:
-    """Load YAML content. With ``overwrite`` existing rows are updated from the files.
-
-    With ``prune``, topics, levels and labs that are no longer in the files are unpublished
-    (never deleted, so learners' progress rows stay valid). Topics an admin has edited and
-    published in the admin editor (version > 1) keep their edited body.
-    """
-    tree = load_content_tree(root)
-    problems = check_content_tree(tree)
-    if problems:
-        raise ValueError("Content has problems:\n  " + "\n  ".join(problems))
-
     path = await session.scalar(select(CareerPath).where(CareerPath.slug == tree["slug"]))
     if path and not overwrite:
-        return "skipped: content already present"
+        return f"{tree['slug']}: skipped, already present"
     if not path:
         path = CareerPath(slug=tree["slug"])
         session.add(path)
@@ -408,9 +438,7 @@ async def sync_content(
     await session.flush()
 
     if prune:
-        keep_topics = {t["slug"] for lv in tree["levels"] for t in lv.get("topics", [])}
         keep_levels = {lv["number"] for lv in tree["levels"]}
-        keep_labs = {lb["slug"] for lb in tree["labs"]}
         for old in await session.scalars(select(Topic)):
             if old.slug not in keep_topics:
                 old.status = PublishStatus.DRAFT
@@ -475,9 +503,33 @@ async def sync_content(
         guide.category, guide.minutes = gd.get("category", "Career guide"), gd.get("minutes", 5)
         guide.body, guide.status = gd["body"], PublishStatus.PUBLISHED
 
+    await session.flush()
+    return f"{tree['slug']}: {len(tree['levels'])} levels, {len(topics_by_slug)} topics"
+
+
+async def sync_content(
+    session: AsyncSession, root: Path, *, overwrite: bool, prune: bool = False
+) -> str:
+    """Load YAML content for every course. With ``overwrite`` existing rows are updated.
+
+    With ``prune``, topics, levels and labs that are no longer in the files are unpublished
+    (never deleted, so learners' progress rows stay valid). Topics an admin has edited and
+    published in the admin editor (version > 1) keep their edited body.
+    """
+    trees = load_all_trees(root)
+    problems = check_all_trees(trees)
+    if problems:
+        raise ValueError("Content has problems:\n  " + "\n  ".join(problems))
+    keep_topics = {
+        t["slug"] for tree in trees for lv in tree["levels"] for t in lv.get("topics", [])
+    }
+    keep_labs = {lb["slug"] for tree in trees for lb in tree["labs"]}
+    results = []
+    for tree in trees:
+        results.append(await _sync_tree(session, tree, overwrite, prune, keep_topics, keep_labs))
     for name in AD_PLACEMENTS:
         if not await session.get(AdPlacement, name):
             session.add(AdPlacement(placement=name, enabled=False))
 
     await session.commit()
-    return f"loaded {len(tree['levels'])} levels, {len(topics_by_slug)} topics"
+    return "loaded " + "; ".join(results)

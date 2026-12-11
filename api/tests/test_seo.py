@@ -114,3 +114,52 @@ async def test_private_pages_noindex_unknown_404_old_pages_gone(web) -> None:  #
     assert r.status_code == 301 and r.headers["location"] == "/"
     robots = (await web.get("/robots.txt")).text
     assert "Disallow: /dashboard" not in robots  # crawlers must see the noindex header
+
+
+async def test_second_course_has_its_own_pages_curriculum_and_sitemap(web) -> None:  # type: ignore[no-untyped-def]
+    courses = (await web.get("/api/courses")).json()
+    assert [c["slug"] for c in courses][:2] == ["agentic-ai-engineer", "networking-basics"]
+    net = courses[1]
+    cur = (await web.get("/api/curriculum?course=networking-basics")).json()
+    assert (
+        cur["path"]["slug"] == "networking-basics"
+        and cur["levels"][0]["topics"][0]["slug"] == net["start"]
+    )
+    main = (await web.get("/api/curriculum")).json()
+    assert main["path"]["slug"] == "agentic-ai-engineer"  # the default stays the main course
+    assert (await web.get("/api/curriculum?course=nope")).status_code == 404
+    topic = (await web.get(f"/api/topics/{net['start']}")).json()
+    assert topic["course"] == {
+        "slug": "networking-basics",
+        "title": "Networking Basics",
+        "main": False,
+    }
+    assert topic["body"]["net_lab"]["goals"]
+    home = await web.get("/networking")
+    assert home.status_code == 200 and "Networking Basics" in home.text
+    assert 'window.__HX__={"/curriculum?course=networking-basics"' in home.text
+    page = await web.get(f"/learn/{net['start']}")
+    assert page.status_code == 200 and "Try it in the simulator" in page.text
+    assert '"/curriculum?course=networking-basics"' in page.text  # the right sidebar comes with it
+    assert (await web.get("/networking/playground")).status_code == 200
+    xml = (await web.get("/sitemap.xml")).text
+    assert "/networking</loc>" in xml and "/networking/playground</loc>" in xml
+    assert f"/learn/{net['start']}</loc>" in xml
+
+
+async def test_network_lab_event_pays_once(app, client) -> None:  # type: ignore[no-untyped-def]
+    from tests.conftest import register
+
+    await register(client)
+    r = await client.post(
+        "/api/events", json={"kind": "net_lab_passed", "topic": "what-is-a-network"}
+    )
+    assert r.status_code == 200 and r.json()["xp"] == 30
+    again = await client.post(
+        "/api/events", json={"kind": "net_lab_passed", "topic": "what-is-a-network"}
+    )
+    assert again.json()["xp"] == 0
+    bad = await client.post(
+        "/api/events", json={"kind": "net_lab_passed", "topic": "what-is-an-ai-agent"}
+    )
+    assert bad.status_code == 400

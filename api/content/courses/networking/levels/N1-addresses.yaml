@@ -1,0 +1,403 @@
+number: 1
+slug: net-addresses
+title: Addresses
+summary: IP addresses, subnet masks, MAC addresses and the default gateway.
+hours: 2
+topics:
+  - slug: ip-addresses
+    title: "IP addresses: an address for every device"
+    summary: Four numbers from 0 to 255 that tell the network where to deliver.
+    minutes: 10
+    body:
+      objectives:
+        - Read an IPv4 address and spot an invalid one
+        - Give a device an address on Windows and Linux
+        - Explain why two devices on one network need different addresses
+      intro: >-
+        An IP address is a device's address on the network, written as four numbers from 0 to
+        255, like 192.168.1.10. Messages are delivered to that address, so every device needs its
+        own, just like every house on a street.
+      intro_eng: >-
+        An IPv4 address is a 32-bit number written as four octets in dotted decimal. It is
+        assigned to an interface (statically or by DHCP) and, together with the subnet mask,
+        identifies both the network and the host on it.
+      scenes:
+        - engine: net
+          title: Where should this message go?
+          track: [PC1, PC2, PC3, Deliver]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 15, y: 70, ip: 192.168.1.10/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+              - {id: pc2, kind: pc, name: PC2, x: 50, y: 78, ip: 192.168.1.20/24}
+              - {id: pc3, kind: pc, name: PC3, os: linux, x: 85, y: 70, ip: 192.168.1.30/24}
+            links: ["pc1 sw1", "pc2 sw1", "pc3 sw1"]
+          steps:
+            - {at: 0, show: [pc1, sw1], caption: "PC1's address is 192.168.1.10: four numbers, each from 0 to 255."}
+            - {at: 1, show: [pc2], caption: "PC2 gets the next free address on the same network: 192.168.1.20."}
+            - {at: 2, show: [pc3], caption: "PC3 is 192.168.1.30. Same start, different last number: each device is unique."}
+            - {at: 3, ping: {from: pc1, to: 192.168.1.30}, caption: "PC1 sends a message to 192.168.1.30. Only PC3 has that address, so only PC3 answers."}
+      try_scene:
+        engine: net
+        title: What if PC3's address is wrong?
+        track: [The network, Ping PC3]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 70, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: pc2, kind: pc, name: PC2, x: 50, y: 78, ip: 192.168.1.20/24}
+            - {id: pc3, kind: pc, name: PC3, os: linux, x: 85, y: 70, ip: 192.168.1.30/24}
+          links: ["pc1 sw1", "pc2 sw1", "pc3 sw1"]
+        switches:
+          - {id: right, label: "PC3's address", label_on: "ON · 192.168.1.30 (same network)", label_off: "OFF · 10.0.0.30 (a different network)", track: 1, if_off: [{dev: pc3, port: eth0, ip: 10.0.0.30}]}
+        steps:
+          - {at: 0, caption: "Three PCs on one switch. Below, you can give PC3 an address from a different network."}
+          - {at: 1, when: right, ping: {from: pc1, to: 192.168.1.30}, caption: "PC1 pings 192.168.1.30 and PC3 answers."}
+          - {at: 1, when: "!right", ping: {from: pc1, to: 10.0.0.30}, caption: "PC3 is now 10.0.0.30. PC1 sees a different network, has no gateway, and can't even send. Same cable, wrong address."}
+      points:
+        - {title: Four numbers, text: "Each part is 0 to 255, so 192.168.1.300 isn't a valid address.", eng: "An IPv4 address is 32 bits: four 8-bit octets.", step: 0}
+        - {title: Unique on the network, text: "Two devices with the same address confuse the network: replies go to the wrong one.", eng: "Duplicate addresses cause ARP conflicts; Windows warns 'IP address conflict'.", step: 2}
+        - {title: Set by hand or automatically, text: "You can type an address in, or let DHCP give one out (a later topic).", eng: "Static assignment vs DHCP leases.", step: 1}
+      words:
+        - [IPv4 address, "Four numbers from 0 to 255, like 192.168.1.10."]
+        - [Octet, One of the four numbers in an IPv4 address.]
+        - [Static address, An address typed in by hand.]
+      checks:
+        - id: valid-ip
+          type: mcq
+          prompt: Which of these is a valid IPv4 address?
+          options: [192.168.1.300, 10.0.0.25, 172.16.1, 8.8.8.8.8]
+          answer: 1
+          explain: Four numbers, each from 0 to 255. Only 10.0.0.25 fits.
+        - id: duplicate
+          type: predict
+          prompt: PC2 and PC3 both get 192.168.1.20. PC1 pings 192.168.1.20. What's the problem?
+          options: [Both answer, so traffic can go to the wrong PC, The switch merges them into one PC, Nothing; duplicates are fine]
+          answer: 0
+          explain: An address must be unique on a network, or messages reach the wrong device.
+        - id: octet-range
+          type: mcq
+          prompt: What is the biggest number one part of an IPv4 address can be?
+          options: ["99", "255", "999", "1024"]
+          answer: 1
+          explain: Each part is 8 bits, so 0 to 255.
+      net_lab:
+        intro: "PC3 (Linux) is plugged in but has no address. Give it 192.168.1.30/24 so everyone can reach it."
+        start: pc3
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 70, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 30}
+            - {id: pc2, kind: pc, name: PC2, x: 50, y: 78, ip: 192.168.1.20/24}
+            - {id: pc3, kind: pc, name: PC3, os: linux, x: 85, y: 70}
+          links: ["pc1 sw1", "pc2 sw1", "pc3 sw1"]
+        goals:
+          - {text: "PC3 has an address in 192.168.1.0/24", ip: {dev: pc3, in: 192.168.1.0/24}}
+          - {text: "PC3 can ping PC1 (192.168.1.10)", ping: {from: pc3, to: 192.168.1.10}}
+          - {text: "PC2 can ping PC3", ping: {from: pc2, to: 192.168.1.30}}
+        tryCommands:
+          pc3: ["ip a", "sudo ip addr add 192.168.1.30/24 dev eth0", "ping -c 2 192.168.1.10"]
+          pc2: ["ipconfig", "ping 192.168.1.30"]
+        solution:
+          - {dev: pc3, cmd: "sudo ip addr add 192.168.1.30/24 dev eth0"}
+
+  - slug: subnet-masks
+    title: "Subnet masks: who is my neighbour?"
+    summary: The mask says which part of the address is the network. Same network means talk directly.
+    minutes: 12
+    body:
+      objectives:
+        - Read a mask like 255.255.255.0 or /24
+        - Decide if two addresses are on the same network
+        - Fix a device that is on the wrong network
+      intro: >-
+        The subnet mask tells a device which part of an address is the network and which part is
+        the device. With 255.255.255.0 (also written /24), the first three numbers are the
+        network. If the network part matches, the other device is a neighbour and can be reached
+        directly. If not, the message has to go through a router.
+      intro_eng: >-
+        The mask marks the network bits of an address. A host ANDs its own address and the
+        destination with its mask; equal results mean the destination is on-link and is reached
+        by ARP, otherwise the packet goes to the default gateway. /24 is 255.255.255.0 and leaves
+        8 host bits: 256 addresses, 254 usable.
+      scenes:
+        - engine: net
+          title: Neighbour or not?
+          track: [The mask, Same network, Different network]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 15, y: 65, ip: 192.168.1.10/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 28}
+              - {id: pc2, kind: pc, name: PC2, x: 50, y: 78, ip: 192.168.1.200/24}
+              - {id: pc3, kind: pc, name: PC3, os: linux, x: 85, y: 65, ip: 192.168.2.30/24}
+            links: ["pc1 sw1", "pc2 sw1", "pc3 sw1"]
+          steps:
+            - {at: 0, show: [pc1, sw1, pc2, pc3], notes: {pc1: "network 192.168.1 · device .10"}, caption: "PC1 is 192.168.1.10/24. The /24 means the first three numbers (192.168.1) are the network."}
+            - {at: 1, notes: {pc2: "192.168.1 · same network"}, ping: {from: pc1, to: 192.168.1.200}, caption: "PC2 starts with 192.168.1 too: same network. PC1 talks to it directly."}
+            - {at: 2, notes: {pc3: "192.168.2 · different network"}, ping: {from: pc1, to: 192.168.2.30}, caption: "PC3 starts with 192.168.2: a different network. PC1 would need a router to reach it, even on the same switch."}
+      try_scene:
+        engine: net
+        title: What does a bigger network change?
+        track: [The network, Ping PC3]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 65, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 28}
+            - {id: pc2, kind: pc, name: PC2, x: 50, y: 78, ip: 192.168.1.200/24}
+            - {id: pc3, kind: pc, name: PC3, os: linux, x: 85, y: 65, ip: 192.168.2.30/24}
+          links: ["pc1 sw1", "pc2 sw1", "pc3 sw1"]
+        switches:
+          - {id: m24, label: "Mask", label_on: "ON · /24 (255.255.255.0)", label_off: "OFF · /16 (255.255.0.0) on every PC", track: 1, if_off: [{dev: pc1, port: eth0, prefix: 16}, {dev: pc2, port: eth0, prefix: 16}, {dev: pc3, port: eth0, prefix: 16}]}
+        steps:
+          - {at: 0, caption: "PC1 is 192.168.1.10 and PC3 is 192.168.2.30. Below, change every PC's mask from /24 to /16."}
+          - {at: 1, when: m24, ping: {from: pc1, to: 192.168.2.30}, caption: "With /24, 192.168.1 and 192.168.2 are different networks. No gateway, no ping."}
+          - {at: 1, when: "!m24", ping: {from: pc1, to: 192.168.2.30}, caption: "With /16 only 192.168 is the network part, so 192.168.1.10 and 192.168.2.30 are neighbours. Now they talk."}
+      points:
+        - {title: Network part and device part, text: "/24 means 24 bits (three numbers) are the network; the last number is the device.", eng: "Prefix length = number of leading 1 bits in the mask.", step: 0}
+        - {title: Same network means direct, text: "If the network parts match, devices talk directly through the switch.", eng: "On-link destinations are resolved with ARP.", step: 1}
+        - {title: Different network needs a router, text: "Otherwise the message must go to a router (the default gateway).", eng: "Off-link destinations are sent to the default gateway.", step: 2}
+        - {title: How many devices fit, text: "A /24 network has 256 addresses; 254 can be used by devices.", eng: "The first is the network address, the last the broadcast address."}
+      words:
+        - [Subnet mask, "Which part of an address is the network, e.g. 255.255.255.0."]
+        - [Prefix length, "The mask written as a number of bits, e.g. /24."]
+        - [Subnet, A network made of addresses that share the same network part.]
+      checks:
+        - id: same-net
+          type: mcq
+          prompt: Are 10.0.0.5/24 and 10.0.1.5/24 on the same network?
+          options: ["Yes", "No"]
+          answer: 1
+          explain: With /24 the first three numbers must match. 10.0.0 and 10.0.1 differ.
+        - id: mask-24
+          type: mcq
+          prompt: Which mask is the same as /24?
+          options: [255.0.0.0, 255.255.0.0, 255.255.255.0, 255.255.255.255]
+          answer: 2
+          explain: Three 255s = 24 bits of network.
+        - id: hosts-24
+          type: predict
+          prompt: How many devices can a /24 network hold?
+          options: ["24", "254", "256", "65,534"]
+          answer: 1
+          explain: 256 addresses minus the network address and the broadcast address.
+      net_lab:
+        intro: "PC2 was set up with the wrong network (192.168.2.20). Move it into PC1's network, 192.168.1.0/24."
+        start: pc2
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 65, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 28}
+            - {id: pc2, kind: pc, name: PC2, x: 85, y: 65, ip: 192.168.2.20/24}
+          links: ["pc1 sw1", "pc2 sw1"]
+        goals:
+          - {text: "PC2 is in 192.168.1.0/24", ip: {dev: pc2, in: 192.168.1.0/24}}
+          - {text: "PC2 can ping PC1", ping: {from: pc2, to: 192.168.1.10}}
+        tryCommands:
+          pc2: ["ipconfig", "ping 192.168.1.10", "netsh interface ip set address \"Ethernet\" static 192.168.1.20 255.255.255.0"]
+        solution:
+          - {dev: pc2, cmd: "netsh interface ip set address \"Ethernet\" static 192.168.1.20 255.255.255.0"}
+
+  - slug: mac-and-arp
+    title: "MAC addresses and ARP"
+    summary: Every network card has a fixed MAC address. ARP finds the MAC for an IP address.
+    minutes: 10
+    body:
+      objectives:
+        - Say how a MAC address differs from an IP address
+        - Explain what ARP asks and who answers
+        - Read the ARP table with arp -a and ip neigh
+      intro: >-
+        Inside one network, messages are actually delivered to a MAC address: a fixed number
+        built into every network card, like 00:1a:2b:00:02:01. When PC1 wants to reach
+        192.168.1.20, it first shouts to everyone: "Who has 192.168.1.20?" The owner replies
+        with its MAC address. That question is ARP, and the answer is remembered in the ARP table.
+      intro_eng: >-
+        Ethernet frames are addressed by 48-bit MAC addresses. ARP (Address Resolution Protocol)
+        maps an IPv4 next hop to a MAC: a broadcast ARP request is answered by a unicast ARP reply,
+        and the mapping is cached. Switches forward frames by MAC, learning which port each MAC
+        lives on.
+      scenes:
+        - engine: net
+          title: How does PC1 find PC2's card?
+          track: [The network, First ping, Second ping, The table]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 18, y: 65, ip: 192.168.1.10/24}
+              - {id: sw1, kind: switch, name: Switch, x: 50, y: 28}
+              - {id: pc2, kind: pc, name: PC2, x: 82, y: 65, ip: 192.168.1.20/24}
+            links: ["pc1 sw1", "pc2 sw1"]
+          steps:
+            - {at: 0, show: [pc1, sw1, pc2], notes: {pc1: "MAC 00:1a:2b:00:01:01", pc2: "MAC 00:1a:2b:00:03:01"}, caption: "Each card has a MAC address. PC1 knows PC2's IP address, but not its MAC."}
+            - {at: 1, ping: {from: pc1, to: 192.168.1.20}, caption: "Watch the first ping: PC1 asks everyone 'Who has 192.168.1.20?' and PC2 answers 'I do', with its MAC. Then the ping goes."}
+            - {at: 2, ping: {from: pc1, to: 192.168.1.20}, caption: "The second ping goes straight away. PC1 remembered the answer."}
+            - {at: 3, notes: {pc1: "ARP table: 192.168.1.20 = 00:1a:2b:00:03:01"}, caption: "That memory is the ARP table. On Windows, see it with arp -a; on Linux, ip neigh."}
+      try_scene:
+        engine: net
+        title: Who answers ARP?
+        track: [The network, Ping]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 18, y: 65, ip: 192.168.1.10/24}
+            - {id: sw1, kind: switch, name: Switch, x: 50, y: 28}
+            - {id: pc2, kind: pc, name: PC2, x: 82, y: 65, ip: 192.168.1.20/24}
+          links: ["pc1 sw1", "pc2 sw1"]
+        switches:
+          - {id: power, label: "PC2", label_on: "ON · switched on", label_off: "OFF · switched off", track: 1, if_off: [{dev: pc2, port: eth0, up: false}]}
+        steps:
+          - {at: 0, caption: "PC1 is about to ping PC2. Below, switch PC2 off."}
+          - {at: 1, when: power, ping: {from: pc1, to: 192.168.1.20}, caption: "PC2 answers the ARP question, so the ping can be delivered."}
+          - {at: 1, when: "!power", ping: {from: pc1, to: 192.168.1.20}, caption: "Nobody answers 'Who has 192.168.1.20?', so PC1 has no MAC to send to. Windows says 'Destination host unreachable'."}
+      points:
+        - {title: MAC is built in, text: "A MAC address belongs to the network card and doesn't change when you move networks.", eng: "48-bit, usually shown as six hex pairs; the first half identifies the maker.", step: 0}
+        - {title: ARP asks everyone, text: "'Who has this IP?' goes to every device on the network; only the owner replies.", eng: "ARP request: broadcast to ff:ff:ff:ff:ff:ff. ARP reply: unicast.", step: 1}
+        - {title: Answers are remembered, text: "The ARP table saves the answers, so later messages go straight away.", eng: "ARP cache entries expire after a few minutes.", step: 2}
+      words:
+        - [MAC address, "A network card's built-in address, like 00:1a:2b:00:02:01."]
+        - [ARP, "Asks 'who has this IP address?' to find its MAC address."]
+        - [ARP table, "A device's memory of IP-to-MAC answers (arp -a)."]
+        - [Broadcast, A message sent to every device on the network.]
+      checks:
+        - id: mac-vs-ip
+          type: mcq
+          prompt: What's true about a MAC address?
+          options: [It changes on every network, It's built into the network card, It's the same as the IP address]
+          answer: 1
+          explain: The card keeps its MAC; the IP address depends on the network you join.
+        - id: arp-question
+          type: mcq
+          prompt: What does an ARP request ask?
+          options: ["What's the name of this website?", "Who has this IP address? Tell me your MAC.", "Which router is closest?"]
+          answer: 1
+          explain: ARP turns an IP address on the local network into a MAC address.
+        - id: arp-off
+          type: predict
+          prompt: The device you ping is switched off. What happens to the ARP request?
+          options: [The switch answers instead, Nobody answers, so the ping can't be sent, The router answers]
+          answer: 1
+          explain: Only the owner of the address answers ARP. No owner, no answer.
+      net_lab:
+        intro: "Fill PC1's ARP table: talk to PC2 and to the router, then look at what PC1 learned."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 15, y: 65, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: sw1, kind: switch, name: Switch, x: 45, y: 30}
+            - {id: pc2, kind: pc, name: PC2, os: linux, x: 50, y: 82, ip: 192.168.1.20/24, gw: 192.168.1.1}
+            - {id: r1, kind: router, name: Router, x: 85, y: 30, ports: [{name: g0/0, ip: 192.168.1.1/24}]}
+          links: ["pc1 sw1", "pc2 sw1", "sw1 r1:g0/0"]
+        goals:
+          - {text: "PC1 has learned PC2's MAC address", arp: {dev: pc1, ip: 192.168.1.20}}
+          - {text: "PC1 has learned the router's MAC address", arp: {dev: pc1, ip: 192.168.1.1}}
+          - {text: "PC2 has learned PC1's MAC too (ARP answers teach both sides)", arp: {dev: pc2, ip: 192.168.1.10}}
+        tryCommands:
+          pc1: ["arp -a", "ping 192.168.1.20", "ping 192.168.1.1", "arp -a"]
+          pc2: ["ip neigh", "ping -c 2 192.168.1.10"]
+          sw1: ["enable", "show mac address-table"]
+        solution:
+          - {dev: pc1, cmd: "ping 192.168.1.20"}
+          - {dev: pc1, cmd: "ping 192.168.1.1"}
+
+  - slug: default-gateway
+    title: "The default gateway: the way out"
+    summary: To reach another network, a device sends to its gateway, a router on its own network.
+    minutes: 12
+    body:
+      objectives:
+        - Explain what the default gateway is for
+        - Fix a device with a missing or wrong gateway
+        - Explain why replies need a gateway too
+      intro: >-
+        When the destination is on another network, a device can't reach it directly. It sends
+        the message to its default gateway: a router on its own network that knows the way out.
+        The gateway must be on the device's own network, and the other side needs one too, or the
+        reply can't come back.
+      intro_eng: >-
+        The default gateway is the next hop for every off-link destination: the host ARPs for the
+        gateway's address and sends frames addressed to the router's MAC while the IP destination
+        stays the remote host. A missing or off-subnet gateway breaks outbound traffic; a missing
+        gateway on the remote host breaks the return path.
+      scenes:
+        - engine: net
+          title: How does a message leave its network?
+          track: [Network 1, The router, Network 2, Ping, Trace]
+          net:
+            devices:
+              - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+              - {id: sw1, kind: switch, name: Switch1, x: 30, y: 30}
+              - {id: r1, kind: router, name: Router, x: 50, y: 70, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 192.168.2.1/24}]}
+              - {id: sw2, kind: switch, name: Switch2, x: 70, y: 30}
+              - {id: pc2, kind: pc, name: PC2, os: linux, x: 90, y: 55, ip: 192.168.2.20/24, gw: 192.168.2.1}
+            links: ["pc1 sw1", "sw1 r1:g0/0", "r1:g0/1 sw2", "sw2 pc2"]
+          steps:
+            - {at: 0, show: [pc1, sw1], notes: {pc1: "gateway 192.168.1.1"}, caption: "PC1 is on network 192.168.1. Its default gateway is 192.168.1.1."}
+            - {at: 1, show: [r1], caption: "The router has one leg in each network: 192.168.1.1 and 192.168.2.1."}
+            - {at: 2, show: [sw2, pc2], notes: {pc2: "gateway 192.168.2.1"}, caption: "PC2 is on the other network, 192.168.2, with its own gateway, 192.168.2.1."}
+            - {at: 3, ping: {from: pc1, to: 192.168.2.20}, caption: "PC1 sees PC2 is on another network, so it sends to its gateway. The router passes it on. The reply comes back the same way."}
+            - {at: 4, trace: {from: pc1, to: 192.168.2.20}, caption: "traceroute shows the route: first the gateway, then PC2."}
+      try_scene:
+        engine: net
+        title: What if a gateway is missing?
+        track: [Two networks, Ping]
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.1}
+            - {id: sw1, kind: switch, name: Switch1, x: 30, y: 30}
+            - {id: r1, kind: router, name: Router, x: 50, y: 70, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 192.168.2.1/24}]}
+            - {id: sw2, kind: switch, name: Switch2, x: 70, y: 30}
+            - {id: pc2, kind: pc, name: PC2, os: linux, x: 90, y: 55, ip: 192.168.2.20/24, gw: 192.168.2.1}
+          links: ["pc1 sw1", "sw1 r1:g0/0", "r1:g0/1 sw2", "sw2 pc2"]
+        switches:
+          - {id: gw1, label: "PC1's gateway", label_on: "ON · 192.168.1.1", label_off: "OFF · none", track: 1, if_off: [{dev: pc1, gateway: null}]}
+          - {id: gw2, label: "PC2's gateway", label_on: "ON · 192.168.2.1", label_off: "OFF · none", track: 1, if_off: [{dev: pc2, gateway: null}]}
+        steps:
+          - {at: 0, caption: "Two networks and a router. Switch off PC1's gateway, or PC2's, then replay."}
+          - {at: 1, ping: {from: pc1, to: 192.168.2.20}, caption: "PC1 pings PC2. Without PC1's gateway it can't send at all. Without PC2's, the ping arrives but the reply has no way home."}
+      points:
+        - {title: The way out, text: "Anything for another network goes to the default gateway.", eng: "Off-link traffic uses the default route (0.0.0.0/0) via the gateway.", step: 3}
+        - {title: Must be a neighbour, text: "The gateway has to be on the device's own network.", eng: "The gateway must be on-link so the host can ARP for it.", step: 0}
+        - {title: Both sides need one, text: "Replies are new messages going the other way, so the far side needs a gateway too.", eng: "Asymmetric failures: requests arrive, replies are dropped.", step: 2}
+      words:
+        - [Default gateway, The router a device sends to when the destination is on another network.]
+        - [Router, A device that joins networks and passes messages between them.]
+        - [traceroute, "Shows each router on the way to a destination (tracert on Windows)."]
+      checks:
+        - id: gw-when
+          type: mcq
+          prompt: When does a PC send a message to its default gateway?
+          options: [For every message, When the destination is on another network, Only for websites]
+          answer: 1
+          explain: Neighbours are reached directly. Everything else goes to the gateway.
+        - id: reply-gw
+          type: predict
+          prompt: PC1 has a gateway but PC2 doesn't. PC1 pings PC2 on another network. What happens?
+          options: [It works, The ping arrives but the reply can't come back, The router replies for PC2]
+          answer: 1
+          explain: The reply goes to another network, so PC2 needs a gateway too.
+        - id: gw-subnet
+          type: mcq
+          prompt: PC1 is 192.168.1.10/24. Which gateway could work?
+          options: [192.168.2.1, 192.168.1.1, 10.0.0.1]
+          answer: 1
+          explain: The gateway must be on PC1's own network, 192.168.1.
+      net_lab:
+        intro: "PC1 and PC2 can't reach each other across the router. One has the wrong gateway, the other has none. Fix both."
+        start: pc1
+        net:
+          devices:
+            - {id: pc1, kind: pc, name: PC1, x: 10, y: 55, ip: 192.168.1.10/24, gw: 192.168.1.254}
+            - {id: sw1, kind: switch, name: Switch1, x: 30, y: 30}
+            - {id: r1, kind: router, name: Router, x: 50, y: 70, ports: [{name: g0/0, ip: 192.168.1.1/24}, {name: g0/1, ip: 192.168.2.1/24}]}
+            - {id: sw2, kind: switch, name: Switch2, x: 70, y: 30}
+            - {id: pc2, kind: pc, name: PC2, os: linux, x: 90, y: 55, ip: 192.168.2.20/24}
+          links: ["pc1 sw1", "sw1 r1:g0/0", "r1:g0/1 sw2", "sw2 pc2"]
+        goals:
+          - {text: "PC1's gateway is the router (192.168.1.1)", gateway: {dev: pc1, is: 192.168.1.1}}
+          - {text: "PC2's gateway is the router (192.168.2.1)", gateway: {dev: pc2, is: 192.168.2.1}}
+          - {text: "PC1 can ping PC2", ping: {from: pc1, to: 192.168.2.20}}
+          - {text: "PC2 can ping PC1", ping: {from: pc2, to: 192.168.1.10}}
+        tryCommands:
+          pc1: ["ipconfig", "ping 192.168.2.20", "netsh interface ip set address \"Ethernet\" static 192.168.1.10 255.255.255.0 192.168.1.1", "tracert 192.168.2.20"]
+          pc2: ["ip route", "sudo ip route add default via 192.168.2.1", "ping -c 2 192.168.1.10"]
+        solution:
+          - {dev: pc1, cmd: "netsh interface ip set address \"Ethernet\" static 192.168.1.10 255.255.255.0 192.168.1.1"}
+          - {dev: pc2, cmd: "sudo ip route add default via 192.168.2.1"}

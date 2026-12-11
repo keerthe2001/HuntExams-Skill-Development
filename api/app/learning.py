@@ -181,12 +181,12 @@ async def streak(session: AsyncSession, user_id: uuid.UUID, today: date) -> int:
 # ---------------------------------------------------------------- curriculum + progress
 
 
-async def published_path(session: AsyncSession) -> CareerPath | None:
-    return await session.scalar(
-        select(CareerPath)
-        .where(CareerPath.status == PublishStatus.PUBLISHED)
-        .order_by(CareerPath.id)
-    )
+async def published_path(session: AsyncSession, slug: str | None = None) -> CareerPath | None:
+    """A published course by slug; without a slug, the main course (the first one created)."""
+    q = select(CareerPath).where(CareerPath.status == PublishStatus.PUBLISHED)
+    if slug:
+        q = q.where(CareerPath.slug == slug)
+    return await session.scalar(q.order_by(CareerPath.id))
 
 
 async def published_levels(session: AsyncSession, path_id: int) -> list[Level]:
@@ -227,10 +227,10 @@ def topic_state(tp: TopicProgress | None, topic: Topic) -> dict[str, Any]:
 
 
 async def learner_state(
-    session: AsyncSession, user: User, today: date | None = None
+    session: AsyncSession, user: User, today: date | None = None, path: CareerPath | None = None
 ) -> dict[str, Any]:
     today = today or datetime.now(UTC).date()
-    path = await published_path(session)
+    path = path or await published_path(session)
     if not path:
         return {"levels": [], "next": None}
     levels = await published_levels(session, path.id)

@@ -12,6 +12,11 @@ export function takeBoot<T>(path: string): T | undefined {
   return boot[path] as T;
 }
 
+/** Read boot data without using it up (to learn which course a page belongs to). */
+export function peekBoot<T>(path: string): T | undefined {
+  return boot[path] as T | undefined;
+}
+
 export function prime<T>(path: string, load: () => Promise<T>): Promise<T> {
   let p = primed.get(path) as Promise<T> | undefined;
   if (!p) {

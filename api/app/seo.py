@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import DbDep, SettingsDep
 from app.learning import published_levels, published_path
-from app.models import Guide, Lab, Level, PublishStatus, Topic
+from app.models import CareerPath, Guide, Lab, Level, PublishStatus, Topic
 
 LANGS = {"en": "English", "ta": "தமிழ்", "hi": "हिन्दी"}
 PUBLISHED_LANGS = ["en"]  # add "ta" / "hi" when their translations are reviewed
@@ -50,22 +50,31 @@ def md(text: str) -> str:
 # ---------------------------------------------------------------- data
 
 
-async def world_data(db: AsyncSession) -> dict[str, Any] | None:
-    """Published levels and topics, plus the glossary built from every topic's words."""
-    path = await published_path(db)
+async def world_data(db: AsyncSession, course: str | None = None) -> dict[str, Any] | None:
+    """A course's published levels and topics. The main course's data also carries the
+    glossary, built from the words of every course."""
+    path = await published_path(db, course)
     if not path:
         return None
+    main = await published_path(db)
+    is_main = bool(main and main.id == path.id)
     levels = await published_levels(db, path.id)
+    glossary_levels = list(levels)
+    if is_main:
+        for other in await db.scalars(
+            select(CareerPath).where(
+                CareerPath.status == PublishStatus.PUBLISHED, CareerPath.id != path.id
+            )
+        ):
+            glossary_levels += await published_levels(db, other.id)
     labs = {
         lab.topic_id: lab
         for lab in await db.scalars(select(Lab).where(Lab.status == PublishStatus.PUBLISHED))
     }
     worlds: list[dict[str, Any]] = []
     glossary: dict[str, dict[str, Any]] = {}
-    for lv in levels:
-        topics = []
+    for lv in glossary_levels:
         for t in lv.__dict__["published_topics"]:
-            topics.append({"slug": t.slug, "title": t.title, "summary": t.summary})
             for pair in t.body.get("words") or []:
                 if len(pair) < 2 or not str(pair[0]).strip():
                     continue
@@ -77,6 +86,10 @@ async def world_data(db: AsyncSession) -> dict[str, Any] | None:
                 )
                 if t.slug not in [x["slug"] for x in entry["topics"]]:
                     entry["topics"].append({"slug": t.slug, "title": t.title, "summary": t.summary})
+    for lv in levels:
+        topics = []
+        for t in lv.__dict__["published_topics"]:
+            topics.append({"slug": t.slug, "title": t.title, "summary": t.summary})
             if t.id in labs:
                 topics[-1]["lab"] = labs[t.id].slug
         worlds.append(
@@ -88,21 +101,51 @@ async def world_data(db: AsyncSession) -> dict[str, Any] | None:
                 "topics": topics,
             }
         )
-    terms = sorted(glossary.values(), key=lambda g: g["term"].lower())
-    return {"title": path.title, "summary": path.summary, "worlds": worlds, "glossary": terms}
+    terms = sorted(glossary.values(), key=lambda g: g["term"].lower()) if is_main else []
+    return {
+        "slug": path.slug,
+        "main": is_main,
+        "title": path.title,
+        "summary": path.summary,
+        "worlds": worlds,
+        "glossary": terms,
+    }
 
 
 _CACHE: dict[str, Any] = {}
 
 
-async def cached_world(db: AsyncSession) -> dict[str, Any] | None:
-    """World data cached for a minute: it only changes when admins publish content."""
-    hit = _CACHE.get("world")
+async def cached_world(db: AsyncSession, course: str | None = None) -> dict[str, Any] | None:
+    """A course's data cached for a minute: it only changes when admins publish content."""
+    key = f"world:{course or ''}"
+    hit = _CACHE.get(key)
     if hit and time.monotonic() - hit[0] < 60:
         return hit[1]
-    data = await world_data(db)
-    _CACHE["world"] = (time.monotonic(), data)
+    data = await world_data(db, course)
+    _CACHE[key] = (time.monotonic(), data)
     return data
+
+
+async def other_courses(db: AsyncSession) -> list[dict[str, Any]]:
+    """Every published course except the main one, with its data (for pages and the sitemap)."""
+    main = await published_path(db)
+    out = []
+    for path in await db.scalars(
+        select(CareerPath)
+        .where(CareerPath.status == PublishStatus.PUBLISHED)
+        .order_by(CareerPath.id)
+    ):
+        if main and path.id == main.id:
+            continue
+        data = await cached_world(db, path.slug)
+        if data:
+            out.append(data)
+    return out
+
+
+# Each extra course has a home at /<route>. The route is the course slug's first word.
+def course_route(slug: str) -> str:
+    return "/" + slug.split("-")[0]
 
 
 def clear_cache() -> None:
@@ -206,7 +249,7 @@ def _nav(lang: str, items: list[tuple[str, str]]) -> str:
 
 
 def world_name(w: dict[str, Any]) -> str:
-    return "Starter world" if w["number"] == 0 else f"World {w['number']}"
+    return "Start here" if w["number"] == 0 else f"World {w['number']}"
 
 
 # ---------------------------------------------------------------- pages
@@ -241,6 +284,53 @@ def map_page(data: dict[str, Any], lang: str) -> tuple[str, str, str]:
     )
 
 
+def course_page(data: dict[str, Any], lang: str) -> tuple[str, str, str]:
+    """The home of an extra course (for example /networking): what it is and every topic."""
+    route = course_route(data["slug"])
+    parts = [
+        '<main class="ssr"><p class="lead">HuntExams</p>',
+        f"<h1>{_e(data['title'])}</h1>",
+        f'<p class="lead">{_e(data["summary"])}</p>',
+        "<p>Every topic shows the idea moving through a small network, then you change "
+        "settings yourself in a simulator and watch what breaks. "
+        f'<a href="{_e(_lang_path(lang, route + "/playground"))}">Open the free playground</a>'
+        " to build any network you like.</p>",
+    ]
+    for w in data["worlds"]:
+        parts.append(f"<h2>{world_name(w)}: {_e(w['title'])}</h2><p>{_e(w['summary'])}</p><ol>")
+        for t in w["topics"]:
+            parts.append(
+                f'<li><a href="{_e(_lang_path(lang, "/learn/" + t["slug"]))}">{_e(t["title"])}</a>'
+                f" — {_e(t['summary'])}</li>"
+            )
+        parts.append("</ol>")
+    parts.append("</main>")
+    return (
+        f"{data['title']} — learn networking with a simulator | HuntExams",
+        f"{data['summary']} Free, step by step, with a network simulator in your browser.",
+        "".join(parts),
+    )
+
+
+def playground_page(data: dict[str, Any]) -> tuple[str, str, str]:
+    route = course_route(data["slug"])
+    article = (
+        '<main class="ssr"><h1>Network playground</h1>'
+        '<p class="lead">Build your own network in the browser: add PCs, switches, routers, a '
+        "firewall and servers, connect them, give them IP addresses and run real commands.</p>"
+        "<p>Windows commands (ipconfig, ping, tracert, nslookup, arp -a), Linux commands (ip a, "
+        "ip route, ping, traceroute, dig, curl) and a router console (show ip route, "
+        "configure terminal, interface, ip address, ip route). Watch every packet move.</p>"
+        f'<p><a href="{_e(route)}">Back to {_e(data["title"])}</a></p></main>'
+    )
+    return (
+        "Network playground — simulate switches, routers and firewalls | HuntExams",
+        "A free network simulator in your browser: build a network, configure IP addresses, "
+        "routes, DHCP, DNS and firewall rules, and test it with ping, traceroute and nslookup.",
+        article,
+    )
+
+
 def topic_page(
     data: dict[str, Any], t: Topic, w: dict[str, Any], lang: str
 ) -> tuple[str, str, str]:
@@ -251,7 +341,12 @@ def topic_page(
     next_t = w["topics"][i + 1] if 0 <= i < len(slugs) - 1 else None
     parts = [
         '<main class="ssr"><article>',
-        _nav(lang, [("HuntExams", "/"), (t.title, "/learn/" + t.slug)]),
+        _nav(
+            lang,
+            [("HuntExams", "/")]
+            + ([] if data.get("main", True) else [(data["title"], course_route(data["slug"]))])
+            + [(t.title, "/learn/" + t.slug)],
+        ),
         f'<p class="lead">{world_name(w)}: {_e(w["title"])}</p>',
         f"<h1>{_e(t.title)}</h1>",
         f'<p class="lead">{_e(t.summary)}</p>',
@@ -278,6 +373,14 @@ def topic_page(
         parts.append(
             f"<h2>Build it in Python</h2><pre><code>{_e(b['code'].get('source', ''))}</code></pre>"
         )
+    lab = b.get("net_lab") or {}
+    if lab.get("goals"):
+        parts.append("<h2>Try it in the simulator</h2>")
+        if lab.get("intro"):
+            parts.append(f"<p>{md(lab['intro'])}</p>")
+        parts.append("<ul>")
+        parts += [f"<li>{md(g.get('text', ''))}</li>" for g in lab["goals"]]
+        parts.append("</ul>")
     if b.get("objectives"):
         parts.append("<h2>After this you can</h2><ul>")
         parts += [f"<li>{md(o)}</li>" for o in b["objectives"]]
@@ -447,6 +550,15 @@ def register(app: FastAPI, template: str, manifest: dict[str, Any] | None = None
     ) -> HTMLResponse:
         data = await cached_world(db)
         status = 200
+        boot_course: str | None = None
+        course_home = course_play = None
+        if data and path.count("/") <= 2 and path != "/":
+            for other in await other_courses(db):
+                route = course_route(other["slug"])
+                if path == route:
+                    course_home = other
+                elif path == route + "/playground":
+                    course_play = other
         jsonld: list[dict[str, Any]] = []
         found: tuple[str, str, str] | None = None
         if data:
@@ -488,11 +600,18 @@ def register(app: FastAPI, template: str, manifest: dict[str, Any] | None = None
                 slug = path.removeprefix("/learn/")
                 topic = await db.scalar(select(Topic).where(Topic.slug == slug))
                 w = None
+                cdata = data
                 if topic and topic.status == PublishStatus.PUBLISHED:
                     level = await db.get(Level, topic.level_id)
-                    w = next((x for x in data["worlds"] if level and x["slug"] == level.slug), None)
+                    course = await db.get(CareerPath, level.path_id) if level else None
+                    if course and course.slug != data["slug"]:
+                        cdata = await cached_world(db, course.slug) or data
+                        boot_course = course.slug
+                    w = next(
+                        (x for x in cdata["worlds"] if level and x["slug"] == level.slug), None
+                    )
                 if topic and w:
-                    found = topic_page(data, topic, w, lang)
+                    found = topic_page(cdata, topic, w, lang)
                     jsonld += [
                         _crumbs(
                             settings,
@@ -511,6 +630,11 @@ def register(app: FastAPI, template: str, manifest: dict[str, Any] | None = None
                             "provider": org,
                         },
                     ]
+            elif course_home:
+                found = course_page(course_home, lang)
+                boot_course = course_home["slug"]
+            elif course_play:
+                found = playground_page(course_play)
             elif path == "/glossary":
                 found = glossary_index(data, lang)
             elif path.startswith("/glossary/"):
@@ -553,9 +677,14 @@ def register(app: FastAPI, template: str, manifest: dict[str, Any] | None = None
             slug = path.removeprefix("/learn/") if path.startswith("/learn/") else None
             if path == "/":
                 slug = first
+            if course_home:
+                slug = next(
+                    (w["topics"][0]["slug"] for w in course_home["worlds"] if w["topics"]), None
+                )
             if slug:
                 # The lesson player renders at once: curriculum and topic come with the page.
-                boot["/curriculum"] = await routes_learn.curriculum(db)
+                key = f"/curriculum?course={boot_course}" if boot_course else "/curriculum"
+                boot[key] = await routes_learn.curriculum(db, boot_course)
                 boot[f"/topics/{slug}"] = await routes_learn.get_topic(slug, db, None)
             if boot:
                 extra.append(boot_script(boot))
@@ -601,14 +730,22 @@ def register(app: FastAPI, template: str, manifest: dict[str, Any] | None = None
         add(prefix or "/", lang)
     for p in ["/guides", "/guides/{slug}", *STATIC_PAGES]:
         add(p, None)
+    # Extra courses: /networking and /networking/playground (unknown names fall through to 404).
+    add("/networking", None)
+    add("/networking/playground", None)
     app.include_router(router)
 
 
-def sitemap_paths(data: dict[str, Any] | None) -> list[str]:
+def sitemap_paths(data: dict[str, Any] | None, others: list[dict[str, Any]] = ()) -> list[str]:  # type: ignore[assignment]
     if not data:
         return []
     paths = ["/glossary"]
     for w in data["worlds"]:
         paths += ["/learn/" + t["slug"] for t in w["topics"]]
+    for other in others:
+        route = course_route(other["slug"])
+        paths += [route, route + "/playground"]
+        for w in other["worlds"]:
+            paths += ["/learn/" + t["slug"] for t in w["topics"]]
     paths += ["/glossary/" + g["slug"] for g in data["glossary"]]
     return paths
