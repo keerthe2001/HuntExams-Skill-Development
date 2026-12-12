@@ -254,7 +254,9 @@ export function NetCanvas({ net, anim, selected, onSelect, visible, notes, marks
           const flat = Math.abs(pb.y - pa.y) < Math.abs(pb.x - pa.x) * 0.6;
           const tight = flat && len - box < (ap.length + bp.length) * 7.5 + 24;
           const lbl = (from: typeof pa, to: typeof pb, text: string, below = false) => {
-            const k = Math.min(0.42, (box * 0.95) / Math.max(1, len));
+            // Start past the device's name when the cable leaves downwards.
+            const down = Math.max(0, (to.y - from.y) / Math.max(1, len));
+            const k = Math.min(0.42, (box * 0.95 + down * (fs * 1.4 + 18)) / Math.max(1, len));
             return <text x={from.x + (to.x - from.x) * k} y={from.y + (to.y - from.y) * k + (below ? 18 : -6)} className="nc-port">{text}</text>;
           };
           return (
