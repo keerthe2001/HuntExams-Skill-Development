@@ -67,9 +67,9 @@ export function App() {
               same pages under /ta and /hi (English text until translated). */}
           {["", "ta", "hi"].map((lang) => (
             <Route key={lang || "en"} path={lang || undefined}>
-              <Route index element={<Player home />} />
-              <Route path="learn/:slug" element={<Player />} />
-              <Route path="networking" element={<Player home course="networking-basics" />} />
+              <Route index element={<Player key="course-main" home />} />
+              <Route path="learn/:slug" element={<Player key="topic" />} />
+              <Route path="networking" element={<Player key="course-networking-basics" home course="networking-basics" />} />
               <Route element={<PublicLayout />}>
                 <Route path="glossary" element={<GlossaryIndex />} />
                 <Route path="glossary/:term" element={<GlossaryTerm />} />
